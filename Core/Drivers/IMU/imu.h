@@ -170,16 +170,21 @@ typedef struct {
 #define BMX160_ACCEL_OFFSET_SENSITIVITY  3.9e-3f   // mg/LSB
 #define BMX160_GYRO_OFFSET_SENSITIVITY   0.061f    // deg/s per LSB
 
-#define BMX160_REG_ACCEL_CONFIG_VALUE   0x19        // ODR 200Hz
-#define BMX160_REG_ACCEL_RANGE_VALUE    0x03        // ±2g
+#define BMX160_REG_ACCEL_CONFIG_VALUE   0x09        // ODR 200Hz, OSR4 (BW ~20Hz, chong alias rung motor)
+#define BMX160_REG_ACCEL_RANGE_VALUE    0x08        // ±8g (tranh bao hoa do rung)
 #define BMX160_REG_GYRO_CONFIG_VALUE    0x2B        // ODR 800Hz
-#define BMX160_REG_GYRO_RANGE_VALUE     0x04        // ±125 dps
+#define BMX160_REG_GYRO_RANGE_VALUE     0x00        // ±2000 dps (tranh bao hoa khi lac nhanh)
 #define BMX160_REG_MAGN_CONFIG_VALUE    0x06        // ODR 25Hz
 #define BMX160_REG_INT_ENABLE_1_VALUE   0x10
 #define BMX160_REG_INT_OUT_CTRL_VALUE   0x08
 #define BMX160_REG_INT_MAP_1_VALUE      0x80
+/* 1 = chay FOC (fast offset compensation) cua BMX160 luc khoi dong.
+ * FOC accel coi mat dat hien tai la nam ngang -> sai neu dat nghieng,
+ * nen tam tat; offset accel duoc cap nhat tu PC (accel_offset.c). */
+#define BMX160_FOC_ENABLE               0U
 #define BMX160_REG_FOC_CONF_VALUE       0x7D
-#define BMX160_REG_OFFSET_6_VALUE       0xC0
+#define BMX160_REG_OFFSET_6_VALUE       0xC0    // gyr_off_en | acc_off_en
+#define BMX160_REG_OFFSET_6_DISABLED    0x00    // tat bu offset phan cung (bo qua offset NVM)
 #define BMX160_REG_MAGN_IF_0_VALUE      0x80
 /* ============================================================
  * ===================== BMX160 DEFINITIONS ===================
@@ -194,6 +199,9 @@ typedef struct {
 #define BMX160_CMD_MAG_NORMAL_MODE 0x19
 #define BMX160_CMD_START_FOC 0x03
 #define BMX160_REG_PMU_STATUS 0x03
+#define BMX160_REG_STATUS     0x1B
+#define BMX160_STATUS_FOC_RDY 0x08   // bit3: FOC hoan tat
+#define BMX160_FOC_TIMEOUT_MS 500U
 #define BMX160_CMD_FLUSH_FIFO 0xB0
 /* ============================================================
  * ===================== BMP388 DEFINITIONS ===================

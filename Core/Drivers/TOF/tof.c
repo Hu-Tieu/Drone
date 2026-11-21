@@ -9,12 +9,13 @@
 #include <string.h>
 
 long tof_last_distance_mm = 0;
-volatile uint8_t tof_enabled = 0U;
+volatile uint16_t tof_sample_sequence = 0U;
+volatile uint8_t tof_enabled = 1U;
 
 RANGING_SENSOR_ProfileConfig_t Profile;
 RANGING_SENSOR_Result_t Result;
 
-static void TOF_UpdateDistanceFromResult(long *distance)
+static uint8_t TOF_UpdateDistanceFromResult(long *distance)
 {
     uint8_t j;
     uint8_t num_targets = (uint8_t)Result.ZoneResult[0].NumberOfTargets;
@@ -38,11 +39,12 @@ static void TOF_UpdateDistanceFromResult(long *distance)
             {
                 *distance = tof_last_distance_mm;
             }
-            return;
+            return 1U;
         }
 
         /* Keep last good sample when status is invalid to avoid jitter spikes. */
     }
+    return 0U;
 }
 
 int32_t TOF_Init(void) {
@@ -79,14 +81,16 @@ int32_t TOF_Reinitialize(void)
         return ret;
 
     tof_last_distance_mm = 0;
+    tof_sample_sequence = (uint16_t)((tof_sample_sequence ^ 0x4000U) & 0x7FFFU);
     memset(&Result, 0, sizeof(Result));
     return TOF_Init();
 }
 
-void TOF_distance(long *distance)
+uint8_t TOF_distance(long *distance)
 {
     if (CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result) == BSP_ERROR_NONE)
     {
-        TOF_UpdateDistanceFromResult(distance);
+        return TOF_UpdateDistanceFromResult(distance);
     }
+    return 0U;
 }

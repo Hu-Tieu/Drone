@@ -88,9 +88,45 @@ void Scheduler_SetFlagFromISR(system_flag_t flag)
     Scheduler_SetFlagWithTimestamp(flag);
 }
 
-void Scheduler_RequestSensorReset(void)
+/* Nam ngoai sys -> khong bi memset khi reset sensor */
+static volatile uint8_t g_pending_reset_source = RESET_SOURCE_BOOT;
+static volatile uint8_t g_last_reset_source = RESET_SOURCE_BOOT;
+static volatile uint8_t g_reset_count = 0U;
+static uint8_t g_boot_reason = BOOT_REASON_POWER;
+
+void Scheduler_RequestSensorReset(ResetSource_t source)
 {
+    g_pending_reset_source = (uint8_t)source;
     Scheduler_SetFlagWithTimestamp(FLAG_SENSOR_RESET);
+}
+
+void Scheduler_CommitSensorReset(void)
+{
+    g_last_reset_source = g_pending_reset_source;
+    g_reset_count = (uint8_t)((g_reset_count + 1U) & 0x0FU);
+}
+
+void Scheduler_CaptureBootReason(void)
+{
+    /* POR cung bat PINRST -> xet POR/BOR truoc */
+    if ((__HAL_RCC_GET_FLAG(RCC_FLAG_PORRST) != 0U) || (__HAL_RCC_GET_FLAG(RCC_FLAG_BORRST) != 0U))
+        g_boot_reason = BOOT_REASON_POWER;
+    else if (__HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST) != 0U)
+        g_boot_reason = BOOT_REASON_SOFTWARE;
+    else if ((__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST) != 0U) ||
+             (__HAL_RCC_GET_FLAG(RCC_FLAG_WWDGRST) != 0U) ||
+             (__HAL_RCC_GET_FLAG(RCC_FLAG_LPWRRST) != 0U))
+        g_boot_reason = BOOT_REASON_WATCHDOG;
+    else
+        g_boot_reason = BOOT_REASON_NRST;
+    __HAL_RCC_CLEAR_RESET_FLAGS();
+}
+
+uint16_t Scheduler_ResetStatusBits(void)
+{
+    return (uint16_t)(((uint16_t)(g_reset_count & 0x0FU) << 8) |
+                      ((uint16_t)(g_last_reset_source & 0x03U) << 12) |
+                      ((uint16_t)(g_boot_reason & 0x03U) << 14));
 }
 
 /* Scheduler_SelectHighestPriority removed (unused) */
@@ -152,7 +188,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
         {
             last_button_press_ms = now;
             button_seen = 1U;
-            Scheduler_SetFlagWithTimestamp(FLAG_SENSOR_RESET);
+            Scheduler_RequestSensorReset(RESET_SOURCE_BUTTON);
         }
     }
     if(GPIO_Pin == RF24_IRQ_Pin){

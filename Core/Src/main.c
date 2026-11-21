@@ -35,6 +35,7 @@
 #include "controller_scheduler_tasks.h"
 #include "controller_main.h"
 #include "IMU/imu.h"
+#include "IMU/accel_offset.h"
 #include "PWM/PWM.h"
 #include "RF24/rf24.h"
 #include "TOF/tof.h"
@@ -46,8 +47,6 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 /* USER CODE END PTD */
-#define PERF_LOOP_WORST_LOG_PERIOD_MS 1000U
-
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
@@ -75,39 +74,92 @@ int _write(int file, char *ptr, int len);
 /* USER CODE BEGIN 0 */
 ControlSystem_t sys = {0} ;
 
+static float retained_pid_rate[3][3];
+static float retained_pid_angle[3][3];
+static float retained_pid_position[3][3];
+static float retained_pid_velocity[3][3];
+
 static void reset_sensor_and_control_state(void)
 {
   HAL_StatusTypeDef imu_status;
   HAL_StatusTypeDef adc_status;
   int32_t tof_status = BSP_ERROR_NONE;
 
+  PID_t *retained_rate_pids[3] = { &sys.rate_ctrl.p, &sys.rate_ctrl.q, &sys.rate_ctrl.r };
+  PID_t *retained_angle_pids[3] = { &sys.angle_ctrl.roll, &sys.angle_ctrl.pitch, &sys.angle_ctrl.yaw };
+  PID_t *retained_position_pids[3] = { &sys.position_ctrl.x, &sys.position_ctrl.y, &sys.position_ctrl.z };
+  PID_t *retained_velocity_pids[3] = { &sys.velocity_ctrl.vx, &sys.velocity_ctrl.vy, &sys.velocity_ctrl.vz };
+
+  for (uint8_t axis = 0U; axis < 3U; axis++)
+  {
+    retained_pid_rate[axis][0] = retained_rate_pids[axis]->kp;
+    retained_pid_rate[axis][1] = retained_rate_pids[axis]->ki;
+    retained_pid_rate[axis][2] = retained_rate_pids[axis]->kd;
+    retained_pid_angle[axis][0] = retained_angle_pids[axis]->kp;
+    retained_pid_angle[axis][1] = retained_angle_pids[axis]->ki;
+    retained_pid_angle[axis][2] = retained_angle_pids[axis]->kd;
+    retained_pid_position[axis][0] = retained_position_pids[axis]->kp;
+    retained_pid_position[axis][1] = retained_position_pids[axis]->ki;
+    retained_pid_position[axis][2] = retained_position_pids[axis]->kd;
+    retained_pid_velocity[axis][0] = retained_velocity_pids[axis]->kp;
+    retained_pid_velocity[axis][1] = retained_velocity_pids[axis]->ki;
+    retained_pid_velocity[axis][2] = retained_velocity_pids[axis]->kd;
+  }
+
   Scheduler_ForceSafetyMode(0U);
   ESC_Force(&sys.signals.u_esc);
   ESC_Output(&sys.signals.u_esc);
+  /* Tang bo dem reset + chot nguon (PC / USER button) -> PC thay qua telemetry */
+  Scheduler_CommitSensorReset();
 
   if (HAL_TIM_Base_Stop_IT(&htim6) != HAL_OK)
   {
     printf("[RESET] Failed to stop scheduler timer\r\n");
     return;
   }
-
   memset(&sys, 0, sizeof(sys));
+  /* Bat PC gui lai offset accel sau reset, truoc khi cho phep FLIGHT */
+  AccelOffset_Invalidate();
   ESC_Force(&sys.signals.u_esc);
   ESC_Output(&sys.signals.u_esc);
 
   imu_status = IMU_Reinitialize(&sys.sensor.imu);
   adc_status = ADC_Reinitialize();
-  if (tof_enabled)
-    tof_status = TOF_Reinitialize();
-  rpm_last_capture = HAL_GetTick();
 
+  rpm_last_capture = HAL_GetTick();
   if (imu_status == HAL_OK)
+  {
     Controller_Init(&sys);
 
+    PID_t *restored_rate_pids[3] = { &sys.rate_ctrl.p, &sys.rate_ctrl.q, &sys.rate_ctrl.r };
+    PID_t *restored_angle_pids[3] = { &sys.angle_ctrl.roll, &sys.angle_ctrl.pitch, &sys.angle_ctrl.yaw };
+    PID_t *restored_position_pids[3] = { &sys.position_ctrl.x, &sys.position_ctrl.y, &sys.position_ctrl.z };
+    PID_t *restored_velocity_pids[3] = { &sys.velocity_ctrl.vx, &sys.velocity_ctrl.vy, &sys.velocity_ctrl.vz };
+
+    for (uint8_t axis = 0U; axis < 3U; axis++)
+    {
+      restored_rate_pids[axis]->kp = retained_pid_rate[axis][0];
+      restored_rate_pids[axis]->ki = retained_pid_rate[axis][1];
+      restored_rate_pids[axis]->kd = retained_pid_rate[axis][2];
+      restored_angle_pids[axis]->kp = retained_pid_angle[axis][0];
+      restored_angle_pids[axis]->ki = retained_pid_angle[axis][1];
+      restored_angle_pids[axis]->kd = retained_pid_angle[axis][2];
+      restored_position_pids[axis]->kp = retained_pid_position[axis][0];
+      restored_position_pids[axis]->ki = retained_pid_position[axis][1];
+      restored_position_pids[axis]->kd = retained_pid_position[axis][2];
+      restored_velocity_pids[axis]->kp = retained_pid_velocity[axis][0];
+      restored_velocity_pids[axis]->ki = retained_pid_velocity[axis][1];
+      restored_velocity_pids[axis]->kd = retained_pid_velocity[axis][2];
+    }
+  }
+
+  /* ToF is not required by the flight-control loops; it must not block re-arming. */
   Scheduler_ForceSafetyMode((imu_status == HAL_OK) &&
-                            (adc_status == HAL_OK) &&
-                            (tof_status == BSP_ERROR_NONE));
+                            (adc_status == HAL_OK));
   NRF24_BindControlSystem(&sys);
+  /* Lenh reset den qua ACK payload giua burst TX: don sach nRF24 de telemetry
+   * chay lai ngay (khong thi chan IRQ ket LOW, mat telemetry). */
+  NRF24_ResetLink();
 
   if (imu_status != HAL_OK)
     printf("[RESET] IMU reinitialization failed: %d\r\n", (int)imu_status);
@@ -117,11 +169,13 @@ static void reset_sensor_and_control_state(void)
     printf("[RESET] ToF reinitialization failed: %ld\r\n", (long)tof_status);
 
   __disable_irq();
-  g_flag.system = 0U;
+  g_flag.system &= (FLAG_VL53CX_IRQ);
   __enable_irq();
 
   if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
+  {
     printf("[RESET] Failed to restart scheduler timer\r\n");
+  }
 }
 /* USER CODE END 0 */
 
@@ -146,6 +200,7 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  Scheduler_CaptureBootReason();   /* nguon / nut RESET / software / watchdog */
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -170,9 +225,9 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   MX_UART5_Init();
   /* USER CODE BEGIN 2 */
   /* receiver and rpm_last_capture are now module-level globals */
+  PWM_Init();   /* Xuat 1000us cho ESC ngay lap tuc, truoc khi calib IMU (mat thoi gian) */
   IMU_Init();
   Calib_Accel(&sys.sensor.imu);
-  PWM_Init();
   if (tof_enabled)
   {
     TOF_Init();
@@ -191,9 +246,6 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
   while (1) {
     static uint32_t pending_flags = 0U;
-    static uint32_t main_loop_last_report_ms = 0U;
-    static uint32_t main_loop_worst_cycles = 0U;
-    uint32_t main_loop_start_cycles = DWT->CYCCNT;
     __disable_irq();
     pending_flags |= g_flag.system;
     g_flag.system &= ~pending_flags;
@@ -206,28 +258,10 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
       continue;
     }
 
-    if (pending_flags == 0U) {
-      goto MAIN_LOOP_REPORT;
-    }
-
-    SchedulerContext_t sched_ctx = { .sys = &sys };
-    Scheduler_RunTasks(&pending_flags, &sched_ctx);
-
-  MAIN_LOOP_REPORT:
+    if (pending_flags != 0U)
     {
-      uint32_t main_loop_exec_cycles = DWT->CYCCNT - main_loop_start_cycles;
-      if (main_loop_exec_cycles > main_loop_worst_cycles) {
-        main_loop_worst_cycles = main_loop_exec_cycles;
-      }
-    }
-    if ((HAL_GetTick() - main_loop_last_report_ms) >= PERF_LOOP_WORST_LOG_PERIOD_MS) {
-      uint32_t cycles_per_us = (SystemCoreClock / 1000000U);
-      if (cycles_per_us != 0U) {
-        printf("[LOOP_WORST_MAIN] WHILE=%luus\r\n",
-          (unsigned long)(main_loop_worst_cycles / cycles_per_us));
-      }
-      main_loop_worst_cycles = 0U;
-      main_loop_last_report_ms = HAL_GetTick();
+      SchedulerContext_t sched_ctx = { .sys = &sys };
+      Scheduler_RunTasks(&pending_flags, &sched_ctx);
     }
   }
     /* USER CODE END WHILE */

@@ -1,4 +1,5 @@
 #include "imu.h"
+#include "accel_offset.h"
 #include "i2c.h"
 #include "controller_scheduler.h"
 #include "main.h"
@@ -7,6 +8,11 @@
 #include "math.h"
 
 I2C_HandleTypeDef *hi2c3_IMU      = &hi2c3;
+
+/* Timeout I2C dang blocking (init/calib). Truoc day la HAL_MAX_DELAY: neu bus
+ * bi ket (vd reset sensor dung luc DMA dang doc) MCU treo vinh vien -> mat
+ * luon telemetry RF24. 20 ms >> thoi gian goi 21 byte o 400 kHz (~0.6 ms). */
+#define IMU_I2C_TIMEOUT_MS 20U
 
 static BMX160_t g_bmx160;
 static BMP388_t g_bmp388;
@@ -157,7 +163,7 @@ static HAL_StatusTypeDef bmx160_write(uint8_t reg, uint8_t data)
                              I2C_MEMADD_SIZE_8BIT,
                              &data,
                              1,
-                             HAL_MAX_DELAY);
+                             IMU_I2C_TIMEOUT_MS);
 }
 
 static HAL_StatusTypeDef bmx160_read(uint8_t reg, uint8_t *data)
@@ -168,7 +174,7 @@ static HAL_StatusTypeDef bmx160_read(uint8_t reg, uint8_t *data)
                             I2C_MEMADD_SIZE_8BIT,
                             data,
                             1,
-                            HAL_MAX_DELAY);
+                            IMU_I2C_TIMEOUT_MS);
 }
 
 static uint8_t bmx160_check_id(void)
@@ -212,7 +218,7 @@ static void bmx160_set_mag_normal(void)
 static void bmm150_read(uint8_t reg, uint8_t *buf, uint8_t len) {
     HAL_I2C_Mem_Write(hi2c3_IMU, BMX160_ADDRESS,
     BMX160_REG_MAGN_IF_1,
-    I2C_MEMADD_SIZE_8BIT, &reg, 1, HAL_MAX_DELAY);
+    I2C_MEMADD_SIZE_8BIT, &reg, 1, IMU_I2C_TIMEOUT_MS);
 
     while (1)
     {
@@ -224,15 +230,15 @@ static void bmm150_read(uint8_t reg, uint8_t *buf, uint8_t len) {
     HAL_Delay(1);
     HAL_I2C_Mem_Read(hi2c3_IMU, BMX160_ADDRESS,
     BMX160_REG_MAG_DATA_0,
-    I2C_MEMADD_SIZE_8BIT, buf, len, HAL_MAX_DELAY);
+    I2C_MEMADD_SIZE_8BIT, buf, len, IMU_I2C_TIMEOUT_MS);
 }
 
 static void bmm150_write(uint8_t reg, uint8_t data) {
     HAL_I2C_Mem_Write(hi2c3_IMU, BMX160_ADDRESS, BMX160_REG_MAGN_IF_3,
-            I2C_MEMADD_SIZE_8BIT, &data, 1, HAL_MAX_DELAY);    
+            I2C_MEMADD_SIZE_8BIT, &data, 1, IMU_I2C_TIMEOUT_MS);    
 
     HAL_I2C_Mem_Write(hi2c3_IMU, BMX160_ADDRESS, BMX160_REG_MAGN_IF_2,
-            I2C_MEMADD_SIZE_8BIT, &reg, 1, HAL_MAX_DELAY);
+            I2C_MEMADD_SIZE_8BIT, &reg, 1, IMU_I2C_TIMEOUT_MS);
 
     while (1)
     {
@@ -287,30 +293,30 @@ void bmp388_init(void) {
     // 1. Set power control
     cmd = BMP388_REG_PWR_CTRL_VALUE;
     HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_PWR_CTRL,
-            I2C_MEMADD_SIZE_8BIT, &cmd, 1, HAL_MAX_DELAY);
+            I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
     HAL_Delay(2);
 
     // 2. Set oversampling
     cmd = BMP388_REG_OSR_VALUE;
     HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_OSR,
-            I2C_MEMADD_SIZE_8BIT, &cmd, 1, HAL_MAX_DELAY);
+            I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
     HAL_Delay(2);
 
     // 3. Set ODR
     cmd = BMP388_REG_ODR_VALUE;
     HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_ODR,
-            I2C_MEMADD_SIZE_8BIT, &cmd, 1, HAL_MAX_DELAY);
+            I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
     HAL_Delay(2);
 
     // 4. Set config
     cmd = BMP388_REG_CONFIG_VALUE;
     HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_CONFIG,
-            I2C_MEMADD_SIZE_8BIT, &cmd, 1, HAL_MAX_DELAY);
+            I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
     HAL_Delay(2);
     uint8_t data[30] = {0};
     // 5. Read calibration data (21 bytes)
     HAL_I2C_Mem_Read(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_CALIB_DATA,
-            I2C_MEMADD_SIZE_8BIT, &data[0], 21, HAL_MAX_DELAY);
+            I2C_MEMADD_SIZE_8BIT, &data[0], 21, IMU_I2C_TIMEOUT_MS);
 
     uint16_t NVM_PAR_T1 = ((uint16_t) data[1] << 8) | data[0];
     uint16_t NVM_PAR_T2 = ((uint16_t) data[3] << 8) | data[2];
@@ -433,8 +439,12 @@ void bmx160_init(void) {
     bmx160_write(BMX160_REG_GYRO_CONFIG,  BMX160_REG_GYRO_CONFIG_VALUE);
     bmx160_write(BMX160_REG_GYRO_RANGE,   BMX160_REG_GYRO_RANGE_VALUE);
 
+#if BMX160_FOC_ENABLE
     bmx160_write(BMX160_REG_FOC_CONF, BMX160_REG_FOC_CONF_VALUE);
     bmx160_write(BMX160_REG_OFFSET_6, BMX160_REG_OFFSET_6_VALUE);
+#else
+    bmx160_write(BMX160_REG_OFFSET_6, BMX160_REG_OFFSET_6_DISABLED);
+#endif
     /* 6. Config mag */
     bmx160_write(BMX160_REG_COMMAND, BMX160_CMD_MAG_NORMAL_MODE);
     HAL_Delay(1);
@@ -452,8 +462,20 @@ void bmx160_init(void) {
     bmx160_write(BMX160_REG_MAGN_IF_1, BMX160_MAG_IF_1_DATA_MODE);
     bmx160_write(BMX160_REG_MAGN_CONFIG, BMX160_REG_MAGN_CONFIG_VALUE);
     bmx160_write(BMX160_REG_MAGN_IF_0, BMX160_MAG_IF_0_DATA_MODE);
+#if BMX160_FOC_ENABLE
     bmx160_write(BMX160_REG_COMMAND, BMX160_CMD_START_FOC);
     HAL_Delay(2);
+
+    /* Cho FOC xong (~250ms) truoc khi tinh bias phan mem,
+     * neu khong offset thanh ghi thay doi sau khi da do bias. */
+    uint32_t foc_start = HAL_GetTick();
+    uint8_t status = 0;
+    do {
+        HAL_Delay(5);
+        bmx160_read(BMX160_REG_STATUS, &status);
+    } while (((status & BMX160_STATUS_FOC_RDY) == 0U) &&
+             ((HAL_GetTick() - foc_start) < BMX160_FOC_TIMEOUT_MS));
+#endif
 
 }
 
@@ -463,9 +485,9 @@ static void imu_apply_gyro(IMU_Data_t *imu, const uint8_t *data)
     int16_t gy = (int16_t)(data[2] | (data[3] << 8));
     int16_t gz = (int16_t)(data[4] | (data[5] << 8));
 
-    imu->gy = gx * 0.00381469726f * M_PI / 180.0f;
-    imu->gx = gy * 0.00381469726f * M_PI / 180.0f;
-    imu->gz = -gz * 0.00381469726f * M_PI / 180.0f;
+    imu->gy = gx * 0.06103515625f * M_PI / 180.0f;
+    imu->gx = gy * 0.06103515625f * M_PI / 180.0f;
+    imu->gz = -gz * 0.06103515625f * M_PI / 180.0f;
 }
 
 static void imu_apply_accel(IMU_Data_t *imu_data, const uint8_t *data)
@@ -474,9 +496,11 @@ static void imu_apply_accel(IMU_Data_t *imu_data, const uint8_t *data)
     int16_t ay = (int16_t)(data[2] | (data[3] << 8));
     int16_t az = (int16_t)(data[4] | (data[5] << 8));
 
-    imu_data->ay = -ax * 0.00006103515f * 9.807f;
-    imu_data->ax = -ay * 0.00006103515f * 9.807f;
-    imu_data->az = az * 0.00006103515f * 9.807f;
+    /* Cong offset tu PC (accel_offset.c) ngay sau khi doi don vi, de moi
+     * noi dung sensor.imu.a* deu thay gia tri da calib. */
+    imu_data->ay = -ax * 0.000244140625f * 9.807f + AccelOffset_Get(ACCEL_OFFSET_AXIS_Y);
+    imu_data->ax = -ay * 0.000244140625f * 9.807f + AccelOffset_Get(ACCEL_OFFSET_AXIS_X);
+    imu_data->az = az * 0.000244140625f * 9.807f + AccelOffset_Get(ACCEL_OFFSET_AXIS_Z);
 }
 
 static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
@@ -612,20 +636,15 @@ HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
     if (imu_data == NULL)
         return HAL_ERROR;
 
-    if (g_imu_dma_req != IMU_DMA_REQ_NONE)
+    /* Luon huy DMA + DeInit I2C (khong return som): neu return o day thi I2C
+     * con ket BUSY, khong DMA gyro nao chay lai -> khong co NRF24_Send.
+     * IMU_Init() ben duoi se bus-recovery + HAL_I2C_Init lai tu dau. */
+    if ((hi2c3_IMU->hdmarx != NULL) &&
+        (HAL_DMA_GetState(hi2c3_IMU->hdmarx) != HAL_DMA_STATE_READY))
     {
-        if ((hi2c3_IMU->hdmarx != NULL) &&
-            (HAL_DMA_GetState(hi2c3_IMU->hdmarx) != HAL_DMA_STATE_READY))
-        {
-            HAL_StatusTypeDef status = HAL_DMA_Abort(hi2c3_IMU->hdmarx);
-            if (status != HAL_OK)
-                return status;
-        }
-
-        HAL_StatusTypeDef status = HAL_I2C_DeInit(hi2c3_IMU);
-        if (status != HAL_OK)
-            return status;
+        (void)HAL_DMA_Abort(hi2c3_IMU->hdmarx);
     }
+    (void)HAL_I2C_DeInit(hi2c3_IMU);
 
     g_imu_dma_req = IMU_DMA_REQ_NONE;
     g_imu_dma_target = NULL;
@@ -677,21 +696,23 @@ void Calib_Accel(IMU_Data_t *imu)
     uint8_t buf[BMX160_ACCEL_LEN];
     const int N = ACCEL_CALIB_SAMPLES;
     float sum = 0.0f;
-    IMU_Data_t tmp;
+    int ok_count = 0;
+    IMU_Data_t tmp = {0};
 
     for (int i = 0; i < N; ++i) {
-        /* read full accel packet (6 bytes) */
-        HAL_I2C_Mem_Read(hi2c3_IMU,BMX160_ADDRESS,BMX160_REG_ACCEL_DATA_0,
-                            I2C_MEMADD_SIZE_8BIT,buf,BMX160_ACCEL_LEN,HAL_MAX_DELAY);
-        imu_apply_accel(&tmp, buf);
-
-        float mag = sqrtf(tmp.ax * tmp.ax + tmp.ay * tmp.ay + tmp.az * tmp.az);
-        sum += mag;
+        /* read full accel packet (6 bytes); bo qua mau loi thay vi cong rac */
+        if (HAL_I2C_Mem_Read(hi2c3_IMU,BMX160_ADDRESS,BMX160_REG_ACCEL_DATA_0,
+                             I2C_MEMADD_SIZE_8BIT,buf,BMX160_ACCEL_LEN,IMU_I2C_TIMEOUT_MS) == HAL_OK)
+        {
+            imu_apply_accel(&tmp, buf);
+            sum += sqrtf(tmp.ax * tmp.ax + tmp.ay * tmp.ay + tmp.az * tmp.az);
+            ok_count++;
+        }
 
         HAL_Delay(6); // small pause between samples (ODR 200Hz -> ~5ms; shorter delay acceptable)
     }
 
-    imu->g_est = sum / (float)N;
+    imu->g_est = (ok_count > 0) ? (sum / (float)ok_count) : 0.0f;  /* 0 -> dung GRAVITY */
     /* store last accel/raw values in imu structure as well */
     imu->ax = tmp.ax;
     imu->ay = tmp.ay;
@@ -734,7 +755,7 @@ void Read_Magnetic_Blocking(IMU_Data_t *imu_data)
                      I2C_MEMADD_SIZE_8BIT,
                      buf,
                      BMX160_MAG_LEN,
-                     HAL_MAX_DELAY);
+                     IMU_I2C_TIMEOUT_MS);
 
     imu_apply_magnetic(imu_data, buf);
 }

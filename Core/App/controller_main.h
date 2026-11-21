@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include "IMU/imu.h"
+#include "IMU/accel_offset.h"
 #include "Receiver/receiver.h"
 #include "system_mode.h"
 /* =========================================================
@@ -23,7 +24,7 @@
 
 /* ================= Aerodynamic Coefficients ================= */
 /* Thrust model: F = KF * omega^2 */
-#define KF                      1.05e-5f    // N / (rad/s)^2
+#define KF                      1.22e-5f    // N / (rad/s)^2
 
 /* Drag torque model: Tau_z = KM * omega^2 */
 #define KM                      1.05e-7f     // N·m / (rad/s)^2
@@ -110,6 +111,8 @@ typedef struct {
     float alpha;
     float dt;
     float angle;
+    float bias;          /* [rad/s] bias goc-rate hoc online (tru o buoc predict) */
+    float accel_weight;  /* [0..1] trong so tin accel o lan correct gan nhat (debug) */
 } ComplementaryFilter_t;
 
 typedef struct {
@@ -117,6 +120,11 @@ typedef struct {
     ComplementaryFilter_t theta;
     ComplementaryFilter_t psi;
 
+    /* Pha "settle" sau khi tiep dat: keo goc ve accel nhanh, khoa hoc bias */
+    uint8_t  was_in_flight;
+    uint8_t  settle_active;
+    uint16_t settle_ticks;     /* so lan correct accel tu luc tiep dat */
+    uint16_t settle_ok_ticks;  /* so lan lien tiep sai so goc da nho */
 } AttitudeEstimator_t;
 /* ============================================================
  *                  LOW-PASS FILTER
@@ -274,7 +282,10 @@ typedef struct {
     Torque_t torque_ff;
     Torque_t torque_total;
 
-    float thrust_sp;
+    float thrust_sp;          /* [N] luc day cuoi cung dua vao mixer */
+    float thrust_manual;      /* [N] luc day tu can ga (chua qua giu do cao) */
+    float throttle_stick;     /* [0..1] can ga tho (CH3) */
+    uint8_t alt_hold_active;  /* 1 = thrust_sp do vong giu do cao tinh */
 
     MotorCommand_t motor_desired;
     MotorCommand_t u_esc;
@@ -313,7 +324,8 @@ typedef struct
      * ACCELERATION
      * ========================= */
 
-    Vec3f_t accel_body;     // [m/s²] raw accel (IMU frame)
+    Vec3f_t accel_body;     // [m/s²] bias-corrected accel (IMU frame)
+    Vec3f_t accel_offset;   // [m/s²] static accelerometer bias removed from accel_body
     Vec3f_t accel_world;    // [m/s²] gravity-compensated world accel
     /* Estimated gravity magnitude used for compensation (m/s^2) */
     float gravity_est;
@@ -344,10 +356,85 @@ typedef struct {
     uint16_t rate_count;
     float angle_sum_x;
     float angle_sum_y;
+    float angle_accel_sum_x;
+    float angle_accel_sum_y;
+    float angle_accel_sum_x_raw;
+    float angle_accel_sum_y_raw;
+    float angle_accel_sum_z_raw;
     float rate_sum_p;
     float rate_sum_q;
     float rate_sum_r;
 } ResetCalibration_t;
+
+/* ============================================================
+ *                  ALTITUDE ESTIMATOR / HOLD
+ *   Truc z HUONG LEN (accel_world.z = gia toc len, da tru g).
+ *   h = do cao so voi mat dat ben duoi (TOF), baro dung du phong.
+ * ============================================================ */
+
+/* ---- Uoc luong (complementary bac 3: h, v, bias accel) ---- */
+#define ALT_EST_TAU_TOF_S        1.0f    /* hang so thoi gian khi sua bang TOF */
+#define ALT_EST_TAU_BARO_S       2.5f    /* sua bang baro (nhieu hon -> cham hon) */
+#define ALT_EST_ACCEL_LIMIT      15.0f   /* [m/s^2] kep accel_world.z (va dap) */
+#define ALT_EST_BIAS_MAX         1.0f    /* [m/s^2] kep bias accel z hoc duoc */
+
+#define ALT_TOF_MIN_MM           20L     /* duoi nguong nay TOF khong tin duoc */
+#define ALT_TOF_MAX_MM           3000L   /* VL53L3CX long range ~3 m (tuy mat san) */
+#define ALT_TOF_MIN_COS          0.906f  /* chi dung TOF khi nghieng < ~25 deg */
+#define ALT_TOF_TIMEOUT_MS       500U    /* khong co mau TOF tot -> chuyen baro */
+#define ALT_TOF_JUMP_M           0.4f    /* nhay lon hon = doi dia hinh (ban, bac) */
+#define ALT_TOF_JUMP_CONFIRM     3U      /* so mau lien tiep de chap nhan dia hinh moi */
+
+#define ALT_BARO_READY_TICKS     200U    /* ~2 s o 100 Hz cho LPF baro on dinh */
+#define ALT_BARO_OFFSET_ALPHA    0.01f   /* bam offset baro theo TOF (~1 s) */
+
+/* ---- Vong giu do cao (chi trong SYSTEM_MODE_FLIGHT, khi da bay) ---- */
+#define ALT_POS_KP               1.0f    /* [1/s]     sai so do cao -> vz_sp */
+#define ALT_VEL_KP               3.0f    /* [1/s]     sai so vz -> gia toc */
+#define ALT_VEL_KI               1.0f    /* [1/s^2]   bu sai lech luc day hover */
+#define ALT_VEL_KD               0.0f
+#define ALT_VZ_MAX               0.6f    /* [m/s]     gioi han toc do len/xuong */
+#define ALT_ACC_MAX              3.0f    /* [m/s^2]   gioi han gia toc lenh */
+#define ALT_CLIMB_RATE_MAX       0.5f    /* [m/s]     can ga het len */
+#define ALT_DESCEND_RATE_MAX     0.4f    /* [m/s]     can ga het xuong */
+#define ALT_STICK_CENTER         0.5f    /* can ga giua = giu do cao */
+#define ALT_STICK_DEADBAND       0.1f    /* +-0.1 quanh giua = giu do cao */
+#define ALT_STICK_CUT            0.08f   /* keo ga sat day -> thoat giu do cao */
+#define ALT_SP_LEASH_M           0.5f    /* setpoint khong cach h qua 0.5 m */
+#define ALT_THRUST_MIN_RATIO     0.6f    /* * m*g (> GROUND_RETURN_THRUST_RATIO) */
+#define ALT_THRUST_MAX_RATIO     1.6f    /* * m*g */
+
+typedef enum {
+    ALT_SRC_NONE = 0U,
+    ALT_SRC_TOF  = 1U,
+    ALT_SRC_BARO = 2U,
+} AltSource_t;
+
+typedef struct {
+    float h;                 /* [m]   do cao uoc luong */
+    float v;                 /* [m/s] van toc dung (len +) */
+    float accel_bias;        /* [m/s^2] bias accel_world.z */
+    uint8_t initialized;
+    uint8_t valid;           /* 1 = dung duoc cho vong giu do cao */
+    uint8_t source;          /* AltSource_t dang sua estimator */
+
+    uint16_t tof_last_seq;
+    uint32_t tof_last_ms;    /* lan cuoi mau TOF duoc chap nhan */
+    uint8_t  tof_reject_count;
+    float    tof_height;     /* [m] mau TOF cuoi (da bu nghieng) */
+
+    float    baro_height;    /* [m] do cao khi ap (so voi muc nuoc bien) */
+    float    baro_offset;    /* h = baro_height + baro_offset */
+    uint8_t  baro_offset_valid;
+    uint16_t baro_ready_ticks;
+
+    float reset_delta;       /* [m] buoc nhay dia hinh chua bao cho vong giu */
+} AltitudeEstimator_t;
+
+typedef struct {
+    uint8_t engaged;
+    float   hover_thrust;    /* [N] luc day hover chup luc vao giu do cao */
+} AltHold_t;
 /* ============================================================
  *                      MAIN CONTROL SYSTEM
  * ============================================================ */
@@ -382,6 +469,10 @@ typedef struct ControlSystem_t {
     /* === Runtime reset/calibration state === */
     ResetCalibration_t reset_calib;
 
+    /* === Altitude === */
+    AltitudeEstimator_t alt_est;
+    AltHold_t alt_hold;
+
 } ControlSystem_t;
 
 /* ============================================================
@@ -409,9 +500,59 @@ void Torque_PID_Reset(Torque_t *torque_pid);
 void Controller_RequestAngleReset(ControlSystem_t *sys);
 void Controller_RequestRateReset(ControlSystem_t *sys);
 void Controller_ProcessResetCalibration(ControlSystem_t *sys);
+/* Offset accel + trim level tu PC. capture_trim = 1: lay goc trung binh cua
+ * lan reset goc tiep theo lam trim (ke mat phang motor nam ngang truoc). */
+/* Tham so bo loc chinh online tu PC (RX_FILTER_TUNING_MAGIC). Giu qua reset
+ * sensor (Controller_Init dung lai), ve mac dinh khi tat nguon. */
+typedef struct {
+    float gyro_cutoff_hz;    /* LPF bac 2 gyro, chay GYRO_UPDATE_HZ */
+    float accel_cutoff_hz;   /* LPF bac 1 accel, chay ACCEL_UPDATE_HZ */
+    float cf_alpha_ground;   /* complementary filter khi tren dat */
+    float cf_alpha_flight;   /* complementary filter khi bay */
+    /* 0 = khi bay chi dung gyro (w accel = 0), 1 = dung accel voi cf_alpha_flight.
+     * Hover: accel do luc day doc truc body -> khong thay nghieng that. */
+    uint8_t accel_in_flight;
+} FilterTuning_t;
+
+/* values[5] cua goi RX_FILTER_TUNING_MAGIC */
+#define FILTER_FLAG_ACCEL_IN_FLIGHT     0x0001U
+#define FILTER_ACCEL_IN_FLIGHT_DEFAULT  0U
+
+#define FILTER_GYRO_CUTOFF_HZ_DEFAULT   30.0f
+#define FILTER_ACCEL_CUTOFF_HZ_DEFAULT  5.0f
+#define FILTER_CF_ALPHA_GROUND_DEFAULT  0.9975f
+/* Khi bay, accel chi do luc day doc truc Z body (ax, ay ~ 0) nen goc accel
+ * luon ~0 du drone dang nghieng that -> giam manh trong so accel khi bay */
+#define FILTER_CF_ALPHA_FLIGHT_DEFAULT  0.99975f
+
+/* Kep vao khoang an toan, tinh lai he so (giu trang thai bo loc). 1 = hop le */
+uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *tuning);
+const FilterTuning_t *Controller_GetFilterTuning(void);
+/* 1 = da nhan tham so bo loc tu PC tu luc khoi dong */
+uint8_t Controller_FilterTuningReceived(void);
+
+/* KF online (thrust = KF * omega^2) dung trong Motor_Mixer. Gioi han an toan: */
+#define KF_ONLINE_MIN           (0.25f * KF)
+#define KF_ONLINE_MAX           (4.0f * KF)
+/* 1 = hop le va da ap dung, 0 = ngoai [KF_ONLINE_MIN, KF_ONLINE_MAX] -> giu cu */
+uint8_t Controller_SetKF(float kf);
+float   Controller_GetKF(void);
+/* 1 = da nhan KF tu PC tu luc khoi dong */
+uint8_t Controller_KFReceived(void);
+
+void Controller_ApplyAccelCalibration(ControlSystem_t *sys, const float offset_m_s2[3],
+                                      float trim_roll_rad, float trim_pitch_rad,
+                                      uint8_t capture_trim);
 /* --- Control Loops --- */
 void Controller_Rate_Loop(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp);
 void Controller_Angle_Loop(AngleController_t *actrl, DroneState_t *state, AngleSetpoint_t *angle_sp,RateSetpoint_t *rate_sp);
 void Controller_Mixer(ControlSystem_t *sys);
+
+/* --- Altitude (goi o VELOCITY_LOOP_HZ, sau Convert_BodyToWorld) --- */
+void AltEst_Reset(AltitudeEstimator_t *e);
+void AltEst_Update(ControlSystem_t *sys);
+/* allow = 1: duoc phep giu do cao (FLIGHT, da bay, PID bat). Khi dang giu,
+ * ghi de signals.thrust_sp; khi thoat tra thrust_sp ve thrust_manual. */
+void AltHold_Update(ControlSystem_t *sys, uint8_t allow);
 
 #endif

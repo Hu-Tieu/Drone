@@ -23,6 +23,26 @@
 #define POSITION_LOOP_HZ        25U
 #define LOWER_LOOP_HZ            10U
 #define TOF_POLL_HZ              20U
+
+/* ---------------- Cat canh / ground state / tilt ----------------
+ * Gia tri MAC DINH luc khoi dong. Chinh online tu PC (realtime_data.py, goi
+ * RX_RESET_SENSORS_ID + RX_FLIGHT_TUNING_MAGIC) -> FlightTuning_t. */
+/* Bat PID khi thrust_sp >= ratio * m * g. Thap hon de vong goc giu drone
+ * thang ngay tu luc motor moi quay (truoc la 0.5). */
+#define PID_ENABLE_THRUST_RATIO     0.3f
+/* Duoi nguong nay coi nhu drone con cham dat -> khoa thanh phan I
+ * (chan ti dat chan chuyen dong -> I tich luy sai, nhac len bi giat). */
+#define LANDED_THRUST_RATIO         0.85f
+/* Phai vuot LANDED_THRUST_RATIO lien tuc bay lau moi coi la da cat canh */
+#define AIRBORNE_CONFIRM_MS         300U
+/* Da bay: chi coi la cham dat lai khi thrust < nguong nay (tre/hysteresis),
+ * de ha do cao (thrust < hover) khong xoa I giua khong trung */
+#define GROUND_RETURN_THRUST_RATIO  0.5f
+/* Bu luc day khi nghieng: T = thrust_sp / (cos(roll) cos(pitch)), toi da
+ * TILT_COMP_MAX lan (1/cos(35 deg) ~ 1.22) de khong vot khi drone lat */
+#define TILT_COMP_MAX               1.22f
+/* Goc nghieng toi da khi gat het can roll/pitch (truoc la 45 deg) */
+#define MAX_TILT_ANGLE_DEG          25.0f
 /* ============================================================
  *                  AUTO DIVIDER CALCULATION
  * ============================================================ */
@@ -80,7 +100,29 @@ extern volatile uint32_t g_phase_lower_us;
 
 /* Set a scheduler flag from ISR/callback context. */
 void Scheduler_SetFlagFromISR(system_flag_t flag);
-void Scheduler_RequestSensorReset(void);
+
+/* ---- Theo doi reset (bao len PC qua Packet1.status_flags, rf24.h) ---- */
+typedef enum {
+    RESET_SOURCE_BOOT   = 0U,   /* chua co reset sensor nao tu luc boot */
+    RESET_SOURCE_BUTTON = 1U,   /* USER button tren drone */
+    RESET_SOURCE_PC     = 2U,   /* lenh RESET ALL tu PC */
+} ResetSource_t;
+
+typedef enum {
+    BOOT_REASON_POWER    = 0U,  /* cap nguon / brown-out */
+    BOOT_REASON_NRST     = 1U,  /* nut RESET (chan NRST) / ST-Link */
+    BOOT_REASON_SOFTWARE = 2U,  /* NVIC_SystemReset */
+    BOOT_REASON_WATCHDOG = 3U,  /* IWDG / WWDG / low-power */
+} BootReason_t;
+
+/* Yeu cau reset sensor (dat FLAG_SENSOR_RESET), ghi nho nguon */
+void Scheduler_RequestSensorReset(ResetSource_t source);
+/* Goi trong reset_sensor_and_control_state(): tang bo dem, chot nguon */
+void Scheduler_CommitSensorReset(void);
+/* Doc + xoa co reset RCC, goi 1 lan som trong main() */
+void Scheduler_CaptureBootReason(void);
+/* Cac bit reset cho status_flags (TELEM_STATUS_RESET_* trong rf24.h) */
+uint16_t Scheduler_ResetStatusBits(void);
 
 
 #endif

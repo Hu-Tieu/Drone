@@ -3,10 +3,72 @@
 #include "controller_scheduler.h"
 #include "controller_scheduler_tasks.h"
 #include "stdio.h"
+#include "IMU/accel_offset.h"
+#include "TOF/tof.h"
 
-#define RESET_CALIB_SAMPLES 100U
+/* Alpha CF khi bay: xem FILTER_CF_ALPHA_FLIGHT_DEFAULT (controller_main.h),
+ * chinh online qua Controller_SetFilterTuning */
+/* Nguong thrust coi la dang bay, giong control_pid_enabled() */
+#define ACCEL_CF_FLIGHT_THRUST_RATIO 0.5f
+
+/* ---- Trong so tin cay accel (alpha mem), w = w_norm * w_rate * w_angle ----
+ * w_norm : |‖a‖ - g| (dang tang toc / rung). 0.5 -> o 1.0 m/s^2 w = 0.018
+ *          (tuong duong gate cung cu ACCEL_CF_NORM_REJECT_M_S2 = 1.0)
+ * w_rate : |omega| lon -> goc accel tre do LPF accel -> tin it lai
+ * w_angle: |goc accel - goc gyro| lon -> accel dang sai (chi ap khi bay;
+ *          tren dat accel tin duoc nen bo de goc luon hoi phuc duoc) */
+#define ACCEL_CF_NORM_SIGMA_M_S2     0.5f
+#define ACCEL_CF_RATE_SIGMA_RAD_S    1.0f                    /* ~57 deg/s */
+#define ACCEL_CF_ANGLE_SIGMA_RAD     (10.0f * (float)M_PI / 180.0f)
+
+/* ---- Hoc bias gyro online (thanh phan I cua CF) ----
+ * Ki = GAIN * (kp/2)^2, kp = (1-alpha)/dt_acc. Alpha ground 0.9975 -> hoi tu
+ * ~15-20 s; alpha flight 0.99975 -> gan nhu dung hoc (chu y: khi bay accel
+ * luon keo goc ve 0 nen KHONG nen hoc bias manh luc bay). */
+#define CF_BIAS_KI_GAIN              1.0f
+#define CF_BIAS_LEARN_IN_FLIGHT      0U       /* 1 = cho hoc ca khi bay */
+#define CF_BIAS_LEARN_MIN_WEIGHT     0.5f     /* chi hoc khi accel dang tin */
+#define CF_BIAS_MAX_RAD_S            (5.0f * (float)M_PI / 180.0f)
+/* Chi hoc bias khi drone DUNG YEN: w >= 0.5 van cho hoc khi dang cam/xoay
+ * drone toi ~48 deg/s -> sai pha LPF accel (3 Hz) vs gyro bi tich phan thanh
+ * bias lon. Rate da tru bias hoc + |a| sat g moi duoc coi la dung yen. */
+#define CF_BIAS_LEARN_MAX_RATE_RAD_S (8.0f * (float)M_PI / 180.0f)
+#define CF_BIAS_LEARN_MAX_NORM_ERR   0.3f     /* [m/s^2] */
+/* Sai so goc lon = goc da troi (vd sau khi bay), KHONG phai bias gyro: bias
+ * that b chi tao e = b/kp (kp ~1/s -> 1 deg/s ~ 1 deg). Khong tich phan e lon. */
+#define CF_BIAS_LEARN_MAX_ERR_RAD    (3.0f * (float)M_PI / 180.0f)
+
+/* ---- Settle sau khi tiep dat ----
+ * Luc bay goc troi vai do (bias khoa, accel khong do duoc nghieng khi hover).
+ * Cu de PI binh thuong thi sai so nay bi hoc vao bias -> bias lech, mat > 5 s
+ * moi on lai. Sau tiep dat: dung yen -> alpha nhanh (kp = 10/s, goc ve accel
+ * ~0.1 s), KHONG hoc bias; xong khi |e| < 1 deg lien tuc 0.25 s (toi da 2 s). */
+#define CF_SETTLE_ALPHA              0.95f
+#define CF_SETTLE_DONE_ERR_RAD       (1.0f * (float)M_PI / 180.0f)
+#define CF_SETTLE_DONE_TICKS         (ACCEL_UPDATE_HZ / 4U)
+#define CF_SETTLE_MAX_TICKS          (2U * ACCEL_UPDATE_HZ)
+#define RESET_CALIB_SAMPLES 800U   // ~1s o 800Hz, giam nhieu khi uoc luong bias
 #define PID_DERIVATIVE_CUTOFF_HZ 30.0f
 #define PID_DERIVATIVE_OUTPUT_LIMIT_FRACTION 0.25f
+
+/* Gioi han an toan cho tham so bo loc chinh tu PC.
+ * Cutoff phai < Nyquist (gyro 800 Hz -> 400, accel 200 Hz -> 100). */
+#define FILTER_GYRO_CUTOFF_MIN_HZ   5.0f
+#define FILTER_GYRO_CUTOFF_MAX_HZ   300.0f
+#define FILTER_ACCEL_CUTOFF_MIN_HZ  0.5f
+#define FILTER_ACCEL_CUTOFF_MAX_HZ  80.0f
+/* PC gui (1 - alpha) * 1e6 dang uint16 -> alpha >= 1 - 65535e-6 = 0.9345 */
+#define FILTER_CF_ALPHA_MIN         0.94f
+#define FILTER_CF_ALPHA_MAX         0.99999f
+
+static FilterTuning_t g_filter_tuning = {
+    .gyro_cutoff_hz  = FILTER_GYRO_CUTOFF_HZ_DEFAULT,
+    .accel_cutoff_hz = FILTER_ACCEL_CUTOFF_HZ_DEFAULT,
+    .cf_alpha_ground = FILTER_CF_ALPHA_GROUND_DEFAULT,
+    .cf_alpha_flight = FILTER_CF_ALPHA_FLIGHT_DEFAULT,
+    .accel_in_flight = FILTER_ACCEL_IN_FLIGHT_DEFAULT,
+};
+static uint8_t g_filter_tuning_received = 0U;
 static inline float clamp(float duty)
 {
     return (duty < 0.0f) ? 0.0f : (duty > 1.0f) ? 1.0f : duty;
@@ -56,6 +118,8 @@ void Receiver_Mapping(DroneSensor_t *sensor, ControlSignals_t *signals, SystemMo
     if (mode == SYSTEM_MODE_TEST) {
         float raw_thrust = sensor->ibus.channel[2];
         signals->thrust_sp = 0.0f;
+        signals->thrust_manual = 0.0f;
+        signals->throttle_stick = 0.0f;
         signals->angle_sp.roll = 0.0f;
         signals->angle_sp.pitch = 0.0f;
         signals->angle_sp.yaw = 0.0f;
@@ -72,15 +136,23 @@ void Receiver_Mapping(DroneSensor_t *sensor, ControlSignals_t *signals, SystemMo
 
     if (mode == SYSTEM_MODE_SAFETY) {
         signals->thrust_sp = 0.0f;
+        signals->thrust_manual = 0.0f;
+        signals->throttle_stick = 0.0f;
         signals->rate_sp.p = 0.0f;
         signals->rate_sp.q = 0.0f;
         signals->rate_sp.r = 0.0f;
     }
     if (mode == SYSTEM_MODE_IDLE ||
         mode == SYSTEM_MODE_FLIGHT) {
-        signals->thrust_sp = sensor->ibus.channel[2] * (DRONE_MASS * g) * 2.0f;
-        signals->angle_sp.roll = (sensor->ibus.channel[0]-0.5f) * M_PI/4;   // Roll angle setpoint (rad)
-        signals->angle_sp.pitch = -(sensor->ibus.channel[1]-0.5f) * M_PI/4;   // Pitch angle setpoint (rad)
+        signals->throttle_stick = sensor->ibus.channel[2];
+        signals->thrust_manual = sensor->ibus.channel[2] * (DRONE_MASS * g) * 2.5f;
+        /* Dang giu do cao: thrust_sp do AltHold_Update tinh, can ga chi dat toc do len/xuong */
+        if (signals->alt_hold_active == 0U)
+            signals->thrust_sp = signals->thrust_manual;
+        /* can gat het (+-0.5) -> +-max_tilt_rad */
+        const float max_tilt = Scheduler_GetFlightTuning()->max_tilt_rad;
+        signals->angle_sp.roll = (sensor->ibus.channel[0]-0.5f) * 2.0f * max_tilt;   // Roll angle setpoint (rad)
+        signals->angle_sp.pitch = -(sensor->ibus.channel[1]-0.5f) * 2.0f * max_tilt;   // Pitch angle setpoint (rad)
         signals->rate_sp.r = (sensor->ibus.channel[3]-0.5f) * 2 * M_PI/2;   // Yaw angle setpoint (rad)
     }
 
@@ -91,20 +163,62 @@ void CF_Init(ComplementaryFilter_t *f, float alpha, float T)
     f->alpha = alpha;
     f->dt = T;
     f->angle = 0.0f;
+    f->bias = 0.0f;
+    f->accel_weight = 0.0f;
 }
 
 static float CF_Predict(ComplementaryFilter_t *f, float gyro_rate)
 {
-    f->angle += gyro_rate * f->dt;
+    f->angle += (gyro_rate - f->bias) * f->dt;
+    return f->angle;
+}
+
+static float CF_CorrectWithAlpha(ComplementaryFilter_t *f, float acc_angle, float alpha)
+{
+    float error = wrap_pi(acc_angle - f->angle);
+
+    f->angle += (1-alpha) * error;
+    f->angle = wrap_pi(f->angle);
+
     return f->angle;
 }
 
 static float CF_Correct(ComplementaryFilter_t *f, float acc_angle)
 {
-    float error = wrap_pi(acc_angle - f->angle);
+    return CF_CorrectWithAlpha(f, acc_angle, f->alpha);
+}
 
-    f->angle += (1-f->alpha) * error;
-    f->angle = wrap_pi(f->angle);
+/* Trong so Gauss: 1 khi x = 0, giam mem ve 0 khi |x| >> sigma */
+static inline float soft_weight(float x, float sigma)
+{
+    const float r = x / sigma;
+    return expf(-r * r);
+}
+
+/* Correct kieu Mahony PI:
+ *   e     = acc_angle - angle
+ *   angle += (1 - alpha) * w * e                (P: keo goc ve accel)
+ *   bias  -= Ki * w * e * dt_acc                (I: hoc bias gyro)
+ * kp = (1 - alpha) / dt_acc [1/s]; Ki = CF_BIAS_KI_GAIN * (kp/2)^2 -> vong
+ * goc-bias tat dan toi han (zeta = 1) khi gain = 1. Ki tu thay doi theo alpha
+ * (ground/flight, chinh tu PC) nen khong can them tham so rieng.
+ * w = trong so tin cay accel [0..1] (thay cho gate cat cung). */
+static float CF_CorrectSoft(ComplementaryFilter_t *f, float acc_angle, float alpha,
+                            float w, float dt_acc, uint8_t learn_bias)
+{
+    const float e  = wrap_pi(acc_angle - f->angle);
+    const float kp = (1.0f - alpha) / dt_acc;
+
+    f->accel_weight = w;
+    f->angle = wrap_pi(f->angle + (1.0f - alpha) * w * e);
+
+    if (learn_bias && (w >= CF_BIAS_LEARN_MIN_WEIGHT))
+    {
+        const float ki = CF_BIAS_KI_GAIN * 0.25f * kp * kp;
+        f->bias -= ki * w * e * dt_acc;
+        f->bias = (f->bias >  CF_BIAS_MAX_RAD_S) ?  CF_BIAS_MAX_RAD_S :
+                  (f->bias < -CF_BIAS_MAX_RAD_S) ? -CF_BIAS_MAX_RAD_S : f->bias;
+    }
 
     return f->angle;
 }
@@ -225,12 +339,18 @@ static void PID_Reset(PID_t *pid)
 /* =========================================================
  *                LOW-PASS FILTER INITIALIZATION
  * ========================================================= */
-static void LPF_FirstOrder_Init(FirstOrderLPF_t *f, float cutoff_freq, float dt)
+/* Chi tinh lai he so, giu trang thai d1 de doi cutoff khi dang chay khong bi giat */
+static void LPF_FirstOrder_SetCutoff(FirstOrderLPF_t *f, float cutoff_freq, float dt)
 {
     float RC = 1.0f / (2.0f * M_PI * cutoff_freq);
     f->cutoff_freq = cutoff_freq;
     f->alpha = dt / (RC + dt);
     f->dt = dt;
+}
+
+static void LPF_FirstOrder_Init(FirstOrderLPF_t *f, float cutoff_freq, float dt)
+{
+    LPF_FirstOrder_SetCutoff(f, cutoff_freq, dt);
     f->d1 = 0.0f;
 }
 
@@ -240,20 +360,101 @@ static float LPF_FirstOrder_Update(FirstOrderLPF_t *f, float input)
     return f->d1;
 }
 
-static void LPF_SecondOrder_Init(SecondOrderLPF_t *f, float cutoff_freq, float dt)
+/* Chi tinh lai he so Butterworth, giu trang thai d1/d2 */
+static void LPF_SecondOrder_SetCutoff(SecondOrderLPF_t *f, float cutoff_freq, float dt)
 {
     float K = tanf(M_PI * cutoff_freq * dt);
     float norm = 1.0f / (1.0f + sqrtf(2.0f) * K + K*K);
 
+    f->cutoff_freq = cutoff_freq;
+    f->dt = dt;
     f->b0 = K*K * norm;
     f->b1 = 2.0f * f->b0;
     f->b2 = f->b0;
 
     f->a1 = 2.0f * (K*K - 1.0f) * norm;
     f->a2 = (1.0f - sqrtf(2.0f) * K + K*K) * norm;
+}
 
+static void LPF_SecondOrder_Init(SecondOrderLPF_t *f, float cutoff_freq, float dt)
+{
+    LPF_SecondOrder_SetCutoff(f, cutoff_freq, dt);
     f->d1 = 0;
     f->d2 = 0;
+}
+
+static float clamp_range_f(float v, float lo, float hi)
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static void Controller_ApplyFilterCoefficients(ControlSystem_t *sys)
+{
+    const float gyro_dt  = 1.0f / (float)GYRO_UPDATE_HZ;
+    const float accel_dt = 1.0f / (float)ACCEL_UPDATE_HZ;
+
+    LPF_SecondOrder_SetCutoff(&sys->gyro_lpf.p, g_filter_tuning.gyro_cutoff_hz, gyro_dt);
+    LPF_SecondOrder_SetCutoff(&sys->gyro_lpf.q, g_filter_tuning.gyro_cutoff_hz, gyro_dt);
+    LPF_SecondOrder_SetCutoff(&sys->gyro_lpf.r, g_filter_tuning.gyro_cutoff_hz, gyro_dt);
+
+    LPF_FirstOrder_SetCutoff(&sys->accel_lpf.ax, g_filter_tuning.accel_cutoff_hz, accel_dt);
+    LPF_FirstOrder_SetCutoff(&sys->accel_lpf.ay, g_filter_tuning.accel_cutoff_hz, accel_dt);
+    LPF_FirstOrder_SetCutoff(&sys->accel_lpf.az, g_filter_tuning.accel_cutoff_hz, accel_dt);
+
+    sys->estimator.phi.alpha   = g_filter_tuning.cf_alpha_ground;
+    sys->estimator.theta.alpha = g_filter_tuning.cf_alpha_ground;
+    sys->estimator.psi.alpha   = g_filter_tuning.cf_alpha_ground;
+}
+
+uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *tuning)
+{
+    if ((sys == NULL) || (tuning == NULL))
+        return 0U;
+
+    FilterTuning_t t = *tuning;
+    t.gyro_cutoff_hz  = clamp_range_f(t.gyro_cutoff_hz, FILTER_GYRO_CUTOFF_MIN_HZ, FILTER_GYRO_CUTOFF_MAX_HZ);
+    t.accel_cutoff_hz = clamp_range_f(t.accel_cutoff_hz, FILTER_ACCEL_CUTOFF_MIN_HZ, FILTER_ACCEL_CUTOFF_MAX_HZ);
+    t.cf_alpha_ground = clamp_range_f(t.cf_alpha_ground, FILTER_CF_ALPHA_MIN, FILTER_CF_ALPHA_MAX);
+    t.cf_alpha_flight = clamp_range_f(t.cf_alpha_flight, FILTER_CF_ALPHA_MIN, FILTER_CF_ALPHA_MAX);
+
+    g_filter_tuning = t;
+    g_filter_tuning_received = 1U;
+    Controller_ApplyFilterCoefficients(sys);
+    return 1U;
+}
+
+const FilterTuning_t *Controller_GetFilterTuning(void)
+{
+    return &g_filter_tuning;
+}
+
+uint8_t Controller_FilterTuningReceived(void)
+{
+    return g_filter_tuning_received;
+}
+
+/* ---------------- KF online ----------------
+ * Mixer dung g_kf thay cho hang KF. Giu qua reset sensor, ve KF khi tat nguon. */
+static float g_kf = KF;
+static uint8_t g_kf_received = 0U;
+
+uint8_t Controller_SetKF(float kf)
+{
+    if (!(kf >= KF_ONLINE_MIN) || !(kf <= KF_ONLINE_MAX))   /* chan ca NaN */
+        return 0U;
+    g_kf = kf;
+    g_kf_received = 1U;
+    return 1U;
+}
+
+float Controller_GetKF(void)
+{
+    return g_kf;
+}
+
+uint8_t Controller_KFReceived(void)
+{
+    return g_kf_received;
 }
 
 static float LPF_SecondOrder_Update(SecondOrderLPF_t *f, float input)
@@ -289,25 +490,26 @@ void Controller_Init(ControlSystem_t *sys)
     const float accele_dt  = 1.0f/200.0f;    // 200 Hz 
     const float mag_dt     = 1.0f/25.0f;     // 25 Hz 
     const float baro_dt    = 1.0f/50.0f;     // 50 Hz
-    const float alpha = 0.98f; 
+    /* Dung tham so bo loc hien hanh (mac dinh hoac PC da gui) de giu qua reset sensor */
+    const FilterTuning_t *ft = &g_filter_tuning;
 
-    CF_Init(&est->phi,  alpha, gyro_dt);
-    CF_Init(&est->theta, alpha, gyro_dt);
-    CF_Init(&est->psi,   alpha, gyro_dt);
+    CF_Init(&est->phi,   ft->cf_alpha_ground, gyro_dt);
+    CF_Init(&est->theta, ft->cf_alpha_ground, gyro_dt);
+    CF_Init(&est->psi,   ft->cf_alpha_ground, gyro_dt);
 
-    LPF_FirstOrder_Init(&sys->accel_lpf.ax, 50.0f, accele_dt);
-    LPF_FirstOrder_Init(&sys->accel_lpf.ay, 50.0f, accele_dt);
-    LPF_FirstOrder_Init(&sys->accel_lpf.az, 50.0f, accele_dt);
+    LPF_FirstOrder_Init(&sys->accel_lpf.ax, ft->accel_cutoff_hz, accele_dt);
+    LPF_FirstOrder_Init(&sys->accel_lpf.ay, ft->accel_cutoff_hz, accele_dt);
+    LPF_FirstOrder_Init(&sys->accel_lpf.az, ft->accel_cutoff_hz, accele_dt);
 
-    LPF_SecondOrder_Init(&sys->gyro_lpf.p, 80.0f, gyro_dt);
-    LPF_SecondOrder_Init(&sys->gyro_lpf.q, 80.0f, gyro_dt);
-    LPF_SecondOrder_Init(&sys->gyro_lpf.r, 80.0f, gyro_dt);
+    LPF_SecondOrder_Init(&sys->gyro_lpf.p, ft->gyro_cutoff_hz, gyro_dt);
+    LPF_SecondOrder_Init(&sys->gyro_lpf.q, ft->gyro_cutoff_hz, gyro_dt);
+    LPF_SecondOrder_Init(&sys->gyro_lpf.r, ft->gyro_cutoff_hz, gyro_dt);
 
-    LPF_FirstOrder_Init(&sys->mag_lpf.mx, 10.0f, mag_dt);
-    LPF_FirstOrder_Init(&sys->mag_lpf.my, 10.0f, mag_dt);
-    LPF_FirstOrder_Init(&sys->mag_lpf.mz, 10.0f, mag_dt);
+    LPF_FirstOrder_Init(&sys->mag_lpf.mx, 5.0f, mag_dt);
+    LPF_FirstOrder_Init(&sys->mag_lpf.my, 5.0f, mag_dt);
+    LPF_FirstOrder_Init(&sys->mag_lpf.mz, 5.0f, mag_dt);
 
-    LPF_FirstOrder_Init(&sys->baro_lpf, 10.0f, baro_dt);
+    LPF_FirstOrder_Init(&sys->baro_lpf, 5.0f, baro_dt);
 
     Read_Magnetic_Blocking(&sys->sensor.imu);
     sys->estimator.psi.angle = -atan2f(sys->sensor.imu.my, sys->sensor.imu.mx);
@@ -370,6 +572,19 @@ void Controller_Init(ControlSystem_t *sys)
 
     /* --- Thrust --- */
     sig->thrust_sp = 0.0f;
+    sig->thrust_manual = 0.0f;
+    sig->throttle_stick = 0.0f;
+    sig->alt_hold_active = 0U;
+    sig->position_sp.z = 0.0f;
+    sig->velocity_sp.vz = 0.0f;
+
+    /* --- Altitude estimator / hold --- */
+    PID_Init(&sys->position_ctrl.z, ALT_POS_KP, 0.0f, 0.0f, -ALT_VZ_MAX, ALT_VZ_MAX);
+    PID_Init(&sys->velocity_ctrl.vz, ALT_VEL_KP, ALT_VEL_KI, ALT_VEL_KD,
+             -ALT_ACC_MAX, ALT_ACC_MAX);
+    AltEst_Reset(&sys->alt_est);
+    sys->alt_hold.engaged = 0U;
+    sys->alt_hold.hover_thrust = 0.0f;
 
     /* --- Motor commands --- */
     sig->motor_desired.fl = 0.0f;
@@ -387,6 +602,10 @@ void Controller_Init(ControlSystem_t *sys)
     sys->state.euler_offset.y = 0.0f;
     sys->state.euler_offset.z = 0.0f;
 
+    sys->state.accel_offset.x = 0.0f;
+    sys->state.accel_offset.y = 0.0f;
+    sys->state.accel_offset.z = 0.0f;
+
     sys->state.rate_offset.x = 0.0f;
     sys->state.rate_offset.y = 0.0f;
     sys->state.rate_offset.z = 0.0f;
@@ -397,9 +616,19 @@ void Controller_Init(ControlSystem_t *sys)
     sys->reset_calib.rate_count = 0U;
     sys->reset_calib.angle_sum_x = 0.0f;
     sys->reset_calib.angle_sum_y = 0.0f;
+    sys->reset_calib.angle_accel_sum_x = 0.0f;
+    sys->reset_calib.angle_accel_sum_y = 0.0f;
+    sys->reset_calib.angle_accel_sum_x_raw = 0.0f;
+    sys->reset_calib.angle_accel_sum_y_raw = 0.0f;
+    sys->reset_calib.angle_accel_sum_z_raw = 0.0f;
     sys->reset_calib.rate_sum_p = 0.0f;
     sys->reset_calib.rate_sum_q = 0.0f;
     sys->reset_calib.rate_sum_r = 0.0f;
+
+    /* Automatically level roll/pitch and calibrate gyro/accelerometer biases.
+     * Each calibration uses 100 samples in the scheduler. */
+    Controller_RequestAngleReset(sys);
+    Controller_RequestRateReset(sys);
 }
 
 void Rate_PID_Reset(RateController_t *rctrl)
@@ -426,6 +655,86 @@ void Angle_PID_Reset(AngleController_t *actrl)
     PID_Reset(&actrl->yaw);
 }
 
+#if ACCEL_OFFSET_FROM_PC_ENABLE
+/* Goc roll/pitch tuc thoi tu mau accel moi nhat (da cong offset PC) */
+static void accel_level_angles_now(const ControlSystem_t *sys, float *phi, float *theta)
+{
+    const float ax = sys->sensor.imu.ax;
+    const float ay = sys->sensor.imu.ay;
+    const float az = sys->sensor.imu.az;
+
+    *phi = atan2f(ay, az);
+    *theta = atan2f(-ax, sqrtf(ay*ay + az*az));
+}
+#endif
+
+/* 1 = lan reset goc tiep theo lay goc accel trung binh lam trim */
+static uint8_t g_trim_capture_pending = 0U;
+
+/* euler_offset = -trim: goc dua cho vong angle = goc uoc luong - trim */
+static void apply_angle_trim(ControlSystem_t *sys)
+{
+#if ACCEL_OFFSET_FROM_PC_ENABLE && ANGLE_TRIM_ENABLE
+    sys->state.euler_offset.x = -AccelOffset_GetTrimRoll();
+    sys->state.euler_offset.y = -AccelOffset_GetTrimPitch();
+#else
+    sys->state.euler_offset.x = 0.0f;
+    sys->state.euler_offset.y = 0.0f;
+#endif
+    sys->state.euler.x = wrap_pi(sys->estimator.phi.angle + sys->state.euler_offset.x);
+    sys->state.euler.y = wrap_pi(sys->estimator.theta.angle + sys->state.euler_offset.y);
+}
+
+void Controller_ApplyAccelCalibration(ControlSystem_t *sys, const float offset_m_s2[3],
+                                      float trim_roll_rad, float trim_pitch_rad,
+                                      uint8_t capture_trim)
+{
+    if ((sys == NULL) || (offset_m_s2 == NULL))
+    {
+        return;
+    }
+
+    /* Mau accel hien tai da cong offset cu -> bu phan chenh lech ngay,
+     * khong doi mau IMU tiep theo. */
+    uint8_t offset_changed = 0U;
+    float *imu_axis[3] = { &sys->sensor.imu.ax, &sys->sensor.imu.ay, &sys->sensor.imu.az };
+    float *body_axis[3] = { &sys->state.accel_body.x, &sys->state.accel_body.y, &sys->state.accel_body.z };
+    for (uint8_t axis = 0U; axis < 3U; axis++)
+    {
+        const float delta = offset_m_s2[axis] - AccelOffset_Get((AccelOffsetAxis_t)axis);
+        if (fabsf(delta) > 1.0e-6f)
+        {
+            AccelOffset_Set((AccelOffsetAxis_t)axis, offset_m_s2[axis]);
+            *imu_axis[axis] += delta;
+            *body_axis[axis] += delta;
+            offset_changed = 1U;
+        }
+    }
+
+#if ANGLE_TRIM_ENABLE
+    /* Trim chi doi diem 0 cua goc, khong dung toi estimator -> an toan khi bay */
+    AccelOffset_SetTrim(trim_roll_rad, trim_pitch_rad);
+    apply_angle_trim(sys);
+
+    if (capture_trim != 0U)
+        g_trim_capture_pending = 1U;
+#else
+    /* Hanh vi truoc khi co trim: moi goi offset deu lay mau goc lai */
+    (void)trim_roll_rad;
+    (void)trim_pitch_rad;
+    capture_trim = 0U;
+    offset_changed = 1U;
+#endif
+
+    /* Chi lay mau goc lai khi offset that su doi (hoac can lay trim), de gui
+     * lai trim luc dang bay khong reset estimator. */
+    if ((offset_changed != 0U) || (capture_trim != 0U))
+    {
+        sys->reset_calib.angle_active = 0U;
+        Controller_RequestAngleReset(sys);
+    }
+}
+
 void Controller_RequestAngleReset(ControlSystem_t *sys)
 {
     if (sys == NULL)
@@ -441,8 +750,25 @@ void Controller_RequestAngleReset(ControlSystem_t *sys)
 
     sys->reset_calib.angle_active = 1U;
     sys->reset_calib.angle_count = 0U;
+#if ACCEL_OFFSET_FROM_PC_ENABLE
+    /* Cap nhat ngay goc nghieng that tu accel (1 mau), sau RESET_CALIB_SAMPLES
+     * se thay bang gia tri trung binh. Khong lay mat dat lam 0 do. */
+    accel_level_angles_now(sys, &sys->estimator.phi.angle, &sys->estimator.theta.angle);
+#else
+    sys->estimator.phi.angle = 0.0f;
+    sys->estimator.theta.angle = 0.0f;
+#endif
+    apply_angle_trim(sys);
+    sys->state.accel_offset.x = 0.0f;
+    sys->state.accel_offset.y = 0.0f;
+    sys->state.accel_offset.z = 0.0f;
     sys->reset_calib.angle_sum_x = 0.0f;
     sys->reset_calib.angle_sum_y = 0.0f;
+    sys->reset_calib.angle_accel_sum_x = 0.0f;
+    sys->reset_calib.angle_accel_sum_y = 0.0f;
+    sys->reset_calib.angle_accel_sum_x_raw = 0.0f;
+    sys->reset_calib.angle_accel_sum_y_raw = 0.0f;
+    sys->reset_calib.angle_accel_sum_z_raw = 0.0f;
 
     /* Start calibration processing immediately; the scheduler will keep
      * feeding samples on subsequent gyro updates. */
@@ -482,31 +808,95 @@ void Controller_ProcessResetCalibration(ControlSystem_t *sys)
 
     if (sys->reset_calib.angle_active)
     {
-        sys->reset_calib.angle_sum_x += sys->state.euler.x;
-        sys->reset_calib.angle_sum_y += sys->state.euler.y;
+        /* 100 samples from the two independent attitude sources. */
+        sys->reset_calib.angle_sum_x += sys->estimator.phi.angle;
+        sys->reset_calib.angle_sum_y += sys->estimator.theta.angle;
+
+        float ax = sys->state.accel_body.x;
+        float ay = sys->state.accel_body.y;
+        float az = sys->state.accel_body.z;
+        sys->reset_calib.angle_accel_sum_x += atan2f(ay, az);
+        sys->reset_calib.angle_accel_sum_y += atan2f(-ax, sqrtf(ay*ay + az*az));
+        sys->reset_calib.angle_accel_sum_x_raw += sys->sensor.imu.ax;
+        sys->reset_calib.angle_accel_sum_y_raw += sys->sensor.imu.ay;
+        sys->reset_calib.angle_accel_sum_z_raw += sys->sensor.imu.az;
         sys->reset_calib.angle_count++;
 
         if (sys->reset_calib.angle_count >= RESET_CALIB_SAMPLES)
         {
-            float avg_x = sys->reset_calib.angle_sum_x / (float)RESET_CALIB_SAMPLES;
-            float avg_y = sys->reset_calib.angle_sum_y / (float)RESET_CALIB_SAMPLES;
+            float gyro_avg_x = sys->reset_calib.angle_sum_x / (float)RESET_CALIB_SAMPLES;
+            float gyro_avg_y = sys->reset_calib.angle_sum_y / (float)RESET_CALIB_SAMPLES;
+            float accel_avg_x = sys->reset_calib.angle_accel_sum_x / (float)RESET_CALIB_SAMPLES;
+            float accel_avg_y = sys->reset_calib.angle_accel_sum_y / (float)RESET_CALIB_SAMPLES;
+            float accel_raw_avg_x = sys->reset_calib.angle_accel_sum_x_raw / (float)RESET_CALIB_SAMPLES;
+            float accel_raw_avg_y = sys->reset_calib.angle_accel_sum_y_raw / (float)RESET_CALIB_SAMPLES;
+            float accel_raw_avg_z = sys->reset_calib.angle_accel_sum_z_raw / (float)RESET_CALIB_SAMPLES;
 
-            /* Incremental zeroing: keep old offset, remove current mean */
-            sys->state.euler_offset.x -= avg_x;
-            sys->state.euler_offset.y -= avg_y;
+#if ACCEL_OFFSET_FROM_PC_ENABLE
+            /* Offset accel do PC quan ly (accel_offset.c), khong lay mat dat lam chuan.
+             * g_est do o Calib_Accel luc boot la |a| CHUA cong offset PC (offset den
+             * sau) -> |a| da calib lech g_ref vai phan m/s^2 -> w_norm < 0.5: bias
+             * khong hoc duoc nua (ket o gia tri lon) va accel keo goc yeu -> troi.
+             * Lay lai g tu trung binh accel da calib khi dang nam tren dat. */
+            {
+                const float g_now = sqrtf(accel_raw_avg_x * accel_raw_avg_x +
+                                          accel_raw_avg_y * accel_raw_avg_y +
+                                          accel_raw_avg_z * accel_raw_avg_z);
+                if ((Scheduler_IsOnGround() != 0U) &&
+                    (g_now > 0.8f * GRAVITY) && (g_now < 1.2f * GRAVITY))
+                {
+                    sys->sensor.imu.g_est = g_now;
+                    sys->state.gravity_est = g_now;
+                }
+            }
+#else
+            sys->state.accel_offset.x = accel_raw_avg_x;
+            sys->state.accel_offset.y = accel_raw_avg_y;
+            /* Dung GRAVITY co dinh: g_est do luc boot co the sai (vd do khi FOC
+             * chua xong) va khong duoc cap nhat khi reset -> az lech mai. */
+            sys->state.accel_offset.z = accel_raw_avg_z - GRAVITY;
+#endif
+
+            (void)gyro_avg_x;
+            (void)gyro_avg_y;
+            sys->estimator.phi.angle = accel_avg_x;
+            sys->estimator.theta.angle = accel_avg_y;
+#if ACCEL_OFFSET_FROM_PC_ENABLE
+            /* Accel da duoc calib tu PC -> goc accel la goc nghieng that so voi
+             * phuong thang dung (mat dat nghieng thi bao nghieng), tru trim level. */
+            if (g_trim_capture_pending != 0U)
+            {
+                /* Mat phang motor dang duoc ke nam ngang -> goc hien tai la trim */
+                AccelOffset_SetTrim(accel_avg_x, accel_avg_y);
+                g_trim_capture_pending = 0U;
+            }
+            apply_angle_trim(sys);
+#else
+            /* Use accelerometer level as the physical reference, and align
+             * both complementary-filter states to the same zeroed reference. */
+            sys->state.euler_offset.x = -accel_avg_x;
+            sys->state.euler_offset.y = -accel_avg_y;
+            sys->state.euler.x = 0.0f;
+            sys->state.euler.y = 0.0f;
+#endif
 
             sys->reset_calib.angle_active = 0U;
             sys->reset_calib.angle_count = 0U;
             sys->reset_calib.angle_sum_x = 0.0f;
             sys->reset_calib.angle_sum_y = 0.0f;
+            sys->reset_calib.angle_accel_sum_x = 0.0f;
+            sys->reset_calib.angle_accel_sum_y = 0.0f;
+            sys->reset_calib.angle_accel_sum_x_raw = 0.0f;
+            sys->reset_calib.angle_accel_sum_y_raw = 0.0f;
+            sys->reset_calib.angle_accel_sum_z_raw = 0.0f;
         }
     }
 
     if (sys->reset_calib.rate_active)
     {
-        sys->reset_calib.rate_sum_p += sys->state.omega_body.x;
-        sys->reset_calib.rate_sum_q += sys->state.omega_body.y;
-        sys->reset_calib.rate_sum_r += sys->state.omega_body.z;
+        sys->reset_calib.rate_sum_p += sys->sensor.imu.gx;
+        sys->reset_calib.rate_sum_q += sys->sensor.imu.gy;
+        sys->reset_calib.rate_sum_r += sys->sensor.imu.gz;
         sys->reset_calib.rate_count++;
 
         if (sys->reset_calib.rate_count >= RESET_CALIB_SAMPLES)
@@ -515,10 +905,15 @@ void Controller_ProcessResetCalibration(ControlSystem_t *sys)
             float avg_q = sys->reset_calib.rate_sum_q / (float)RESET_CALIB_SAMPLES;
             float avg_r = sys->reset_calib.rate_sum_r / (float)RESET_CALIB_SAMPLES;
 
-            /* omega_body = gyro_filtered - rate_offset */
-            sys->state.rate_offset.x += avg_p;
-            sys->state.rate_offset.y += avg_q;
-            sys->state.rate_offset.z += avg_r;
+            /* omega_body = gyro_filtered - raw gyro bias */
+            sys->state.rate_offset.x = avg_p;
+            sys->state.rate_offset.y = avg_q;
+            sys->state.rate_offset.z = avg_r;
+
+            /* Bias tinh vua do lai -> bias hoc online bat dau lai tu 0 */
+            sys->estimator.phi.bias = 0.0f;
+            sys->estimator.theta.bias = 0.0f;
+            sys->estimator.psi.bias = 0.0f;
 
             sys->reset_calib.rate_active = 0U;
             sys->reset_calib.rate_count = 0U;
@@ -564,9 +959,98 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         float ax = state->accel_body.x;
         float ay = state->accel_body.y;
         float az = state->accel_body.z;
+        float thrust = state->total_thrust;
+        if ((thrust - DRONE_MASS * GRAVITY)/DRONE_MASS > 0.0f)
+        {
+            az -= (thrust - DRONE_MASS * GRAVITY) / DRONE_MASS;  // compensate for thrust in Z direction
+        }
 
-        float phi  = CF_Correct(&estimator->phi, atan2f(ay, az));
-        float theta = CF_Correct(&estimator->theta, atan2f(-ax, sqrtf(ay*ay + az*az)));
+        const uint8_t in_flight =
+            (thrust > ACCEL_CF_FLIGHT_THRUST_RATIO * DRONE_MASS * GRAVITY);
+        const float accel_norm = sqrtf(ax*ax + ay*ay + az*az);
+        const float g_ref = (state->gravity_est > 0.1f) ? state->gravity_est : GRAVITY;
+        const float dt_acc = 1.0f / (float)ACCEL_UPDATE_HZ;
+
+        /* Goc tu accel */
+        const float phi_acc   = atan2f(ay, az);
+        const float theta_acc = atan2f(-ax, sqrtf(ay*ay + az*az));
+
+        /* Trong so chung: do lon accel + toc do quay (omega da tru bias tinh) */
+        const float p = state->omega_body.x;
+        const float q = state->omega_body.y;
+        const float r = state->omega_body.z;
+        const float w_common =
+            soft_weight(accel_norm - g_ref, ACCEL_CF_NORM_SIGMA_M_S2) *
+            soft_weight(sqrtf(p*p + q*q + r*r), ACCEL_CF_RATE_SIGMA_RAD_S);
+
+        /* Trong so rieng tung truc: lech goc accel - goc gyro (chi khi bay) */
+        float w_phi = w_common;
+        float w_theta = w_common;
+        if (in_flight && (g_filter_tuning.accel_in_flight == 0U))
+        {
+            /* Bay chi bang gyro (chinh tu PC). Truoc day w ~ 0 khi bay chi do
+             * tinh co: bu z dung thrust lenh (KF sai) -> |a| lech g. */
+            w_phi = 0.0f;
+            w_theta = 0.0f;
+        }
+        else if (in_flight)
+        {
+            w_phi   *= soft_weight(wrap_pi(phi_acc - estimator->phi.angle), ACCEL_CF_ANGLE_SIGMA_RAD);
+            w_theta *= soft_weight(wrap_pi(theta_acc - estimator->theta.angle), ACCEL_CF_ANGLE_SIGMA_RAD);
+        }
+
+        const float p_c = p - estimator->phi.bias;
+        const float q_c = q - estimator->theta.bias;
+        const uint8_t stationary =
+            (fabsf(accel_norm - g_ref) < CF_BIAS_LEARN_MAX_NORM_ERR) &&
+            (sqrtf(p_c*p_c + q_c*q_c + r*r) < CF_BIAS_LEARN_MAX_RATE_RAD_S);
+        const float e_phi   = wrap_pi(phi_acc - estimator->phi.angle);
+        const float e_theta = wrap_pi(theta_acc - estimator->theta.angle);
+
+        /* Bay -> dat: bat dau settle */
+        if (in_flight)
+        {
+            estimator->was_in_flight = 1U;
+            estimator->settle_active = 0U;
+        }
+        else if (estimator->was_in_flight)
+        {
+            estimator->was_in_flight = 0U;
+            estimator->settle_active = 1U;
+            estimator->settle_ticks = 0U;
+            estimator->settle_ok_ticks = 0U;
+        }
+
+        uint8_t settling = 0U;
+        if ((in_flight == 0U) && (estimator->settle_active != 0U))
+        {
+            settling = 1U;
+            if (stationary && (fabsf(e_phi) < CF_SETTLE_DONE_ERR_RAD) &&
+                (fabsf(e_theta) < CF_SETTLE_DONE_ERR_RAD))
+                estimator->settle_ok_ticks++;
+            else
+                estimator->settle_ok_ticks = 0U;
+
+            if ((estimator->settle_ok_ticks >= CF_SETTLE_DONE_TICKS) ||
+                (++estimator->settle_ticks >= CF_SETTLE_MAX_TICKS))
+                estimator->settle_active = 0U;
+        }
+
+        /* Settle chi dung alpha nhanh khi dung yen (dang nay/rung thi accel sai) */
+        const float alpha_ground_phi   = (settling && stationary) ? CF_SETTLE_ALPHA : estimator->phi.alpha;
+        const float alpha_ground_theta = (settling && stationary) ? CF_SETTLE_ALPHA : estimator->theta.alpha;
+        const float alpha_phi   = in_flight ? g_filter_tuning.cf_alpha_flight : alpha_ground_phi;
+        const float alpha_theta = in_flight ? g_filter_tuning.cf_alpha_flight : alpha_ground_theta;
+
+        const uint8_t learn_bias = stationary && (settling == 0U) &&
+            ((in_flight == 0U) || (CF_BIAS_LEARN_IN_FLIGHT != 0U));
+        const uint8_t learn_phi   = learn_bias && (fabsf(e_phi)   < CF_BIAS_LEARN_MAX_ERR_RAD);
+        const uint8_t learn_theta = learn_bias && (fabsf(e_theta) < CF_BIAS_LEARN_MAX_ERR_RAD);
+
+        const float phi   = CF_CorrectSoft(&estimator->phi, phi_acc, alpha_phi,
+                                           w_phi, dt_acc, learn_phi);
+        const float theta = CF_CorrectSoft(&estimator->theta, theta_acc, alpha_theta,
+                                           w_theta, dt_acc, learn_theta);
 
         state->euler.x = wrap_pi(phi + state->euler_offset.x);
         state->euler.y = wrap_pi(theta + state->euler_offset.y);
@@ -684,9 +1168,9 @@ void Accel_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *e
     ay = LPF_FirstOrder_Update(&accel_lpf->ay, ay);
     az = LPF_FirstOrder_Update(&accel_lpf->az, az);
 
-    state->accel_body.x = ax;
-    state->accel_body.y = ay;
-    state->accel_body.z = az;
+    state->accel_body.x = ax - state->accel_offset.x;
+    state->accel_body.y = ay - state->accel_offset.y;
+    state->accel_body.z = az - state->accel_offset.z;
 
     /* propagate calibrated gravity estimate from sensor into state */
     state->gravity_est = (sensor->imu.g_est > 0.1f) ? sensor->imu.g_est : GRAVITY;
@@ -728,11 +1212,12 @@ void Motor_Mixer(Torque_t *torque_total,
     float arm_projection = ARM_LENGTH / sqrtf(2.0f);
 
     /* Base thrust → omega^2 */
-    float T  = thrust_sp / (4.0f * KF);
+    const float kf = g_kf;   /* KF online (Controller_SetKF), mac dinh = KF */
+    float T  = thrust_sp / (4.0f * kf);
 
     /* Torque → omega^2 contribution */
-    float Tx = torque_total->tau_x / (4.0f * arm_projection * KF);
-    float Ty = torque_total->tau_y / (4.0f * arm_projection * KF);
+    float Tx = torque_total->tau_x / (4.0f * arm_projection * kf);
+    float Ty = torque_total->tau_y / (4.0f * arm_projection * kf);
     float Tz = torque_total->tau_z / (4.0f * KM);
 
     /* Compute omega^2 */
@@ -842,4 +1327,265 @@ void Controller_Angle_Loop(AngleController_t *actrl,DroneState_t *state,
         rate_sp->q = 0.0f;
         actrl->pitch.integrator = 0.0f;
     }
+}
+
+/* =========================================================
+ *                ALTITUDE ESTIMATOR
+ *  Predict 100 Hz bang accel_world.z, sua bang TOF (5 Hz, tre ~0.1-0.2 s)
+ *  hoac baro (du phong khi TOF mat/ngoai tam). Complementary bac 3:
+ *    k1 = 3/tau, k2 = 3/tau^2, k3 = 1/tau^3  (3 cuc tai -1/tau)
+ * ========================================================= */
+void AltEst_Reset(AltitudeEstimator_t *e)
+{
+    if (e == NULL)
+        return;
+
+    e->h = 0.0f;
+    e->v = 0.0f;
+    e->accel_bias = 0.0f;
+    e->initialized = 0U;
+    e->valid = 0U;
+    e->source = ALT_SRC_NONE;
+
+    e->tof_last_seq = tof_sample_sequence;   /* bo qua mau cu tu truoc reset */
+    e->tof_last_ms = 0U;
+    e->tof_reject_count = 0U;
+    e->tof_height = 0.0f;
+
+    e->baro_height = 0.0f;
+    e->baro_offset = 0.0f;
+    e->baro_offset_valid = 0U;
+    e->baro_ready_ticks = 0U;
+
+    e->reset_delta = 0.0f;
+}
+
+static inline float baro_pressure_to_altitude(float pressure_pa)
+{
+    /* Cong thuc khi quyen chuan (ISA), du cho do cao tuong doi */
+    return 44330.0f * (1.0f - powf(pressure_pa / 101325.0f, 0.1902949f));
+}
+
+static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, float dt_meas)
+{
+    /* k1 * dt <= 1 de khong vot qua phep do */
+    dt_meas = clampf(dt_meas, 0.0f, tau / 3.0f);
+
+    const float err = h_meas - e->h;
+    const float k1 = 3.0f / tau;
+    const float k2 = 3.0f / (tau * tau);
+    const float k3 = 1.0f / (tau * tau * tau);
+
+    e->h += k1 * err * dt_meas;
+    e->v += k2 * err * dt_meas;
+    /* accel doc cao (+bias) -> h vuot -> err < 0 -> bias tang */
+    e->accel_bias -= k3 * err * dt_meas;
+    e->accel_bias = clampf(e->accel_bias, -ALT_EST_BIAS_MAX, ALT_EST_BIAS_MAX);
+}
+
+void AltEst_Update(ControlSystem_t *sys)
+{
+    AltitudeEstimator_t *e = &sys->alt_est;
+    const float dt = 1.0f / (float)VELOCITY_LOOP_HZ;
+    const uint32_t now = HAL_GetTick();
+
+    /* ---------- 1. Predict bang accel ---------- */
+    if (e->initialized != 0U)
+    {
+        const float a = clampf(sys->state.accel_world.z, -ALT_EST_ACCEL_LIMIT,
+                               ALT_EST_ACCEL_LIMIT) - e->accel_bias;
+        e->h += e->v * dt + 0.5f * a * dt * dt;
+        e->v += a * dt;
+    }
+
+    /* ---------- 2. TOF (moi khi co mau moi) ----------
+     * tof_sample_sequence: bit 15 = mau hop le, bit 0-14 doi moi lan do */
+    const uint16_t seq = tof_sample_sequence;
+    if (seq != e->tof_last_seq)
+    {
+        e->tof_last_seq = seq;
+
+        /* Goc nghieng that (chua tru trim), giong tilt_compensated_thrust */
+        const float c = cosf(sys->estimator.phi.angle) * cosf(sys->estimator.theta.angle);
+        const long d_mm = sys->sensor.distance;
+
+        if (((seq & 0x8000U) != 0U) && (tof_enabled != 0U) &&
+            (d_mm >= ALT_TOF_MIN_MM) && (d_mm <= ALT_TOF_MAX_MM) &&
+            (c >= ALT_TOF_MIN_COS))
+        {
+            const float h_tof = (float)d_mm * 0.001f * c;
+            const float dt_meas = (e->tof_last_ms != 0U)
+                ? (float)(now - e->tof_last_ms) * 0.001f : 0.0f;
+
+            if (e->initialized == 0U)
+            {
+                e->h = h_tof;
+                e->v = 0.0f;
+                e->initialized = 1U;
+                e->tof_last_ms = now;
+            }
+            else if (fabsf(h_tof - e->h) > ALT_TOF_JUMP_M)
+            {
+                /* Nhay lon: gai nhieu hoac doi dia hinh (bay qua ban). Neu lap lai
+                 * -> dia hinh moi: dich h (va setpoint) de giu do cao tuyet doi */
+                if (++e->tof_reject_count >= ALT_TOF_JUMP_CONFIRM)
+                {
+                    const float jump = h_tof - e->h;
+                    e->h += jump;
+                    e->baro_offset += jump;
+                    e->reset_delta += jump;
+                    e->tof_reject_count = 0U;
+                    e->tof_last_ms = now;
+                }
+            }
+            else
+            {
+                e->tof_reject_count = 0U;
+                alt_est_correct(e, h_tof, ALT_EST_TAU_TOF_S, dt_meas);
+                e->tof_last_ms = now;
+            }
+            e->tof_height = h_tof;
+        }
+    }
+
+    const uint8_t tof_healthy = (e->initialized != 0U) && (e->tof_last_ms != 0U) &&
+                                ((now - e->tof_last_ms) <= ALT_TOF_TIMEOUT_MS);
+
+    /* ---------- 3. Baro ----------
+     * state.baro_altitude dang chua AP SUAT da loc [Pa] (Barometer_LPF) */
+    const float p = sys->state.baro_altitude;
+    uint8_t baro_ready = 0U;
+    if ((p > 30000.0f) && (p < 120000.0f))
+    {
+        if (e->baro_ready_ticks < ALT_BARO_READY_TICKS)
+            e->baro_ready_ticks++;
+        baro_ready = (e->baro_ready_ticks >= ALT_BARO_READY_TICKS);
+        e->baro_height = baro_pressure_to_altitude(p);
+    }
+    else
+    {
+        e->baro_ready_ticks = 0U;
+    }
+
+    if (baro_ready != 0U)
+    {
+        if (e->initialized == 0U)
+        {
+            /* Chua co TOF: lay vi tri hien tai lam h = 0 */
+            e->h = 0.0f;
+            e->v = 0.0f;
+            e->baro_offset = -e->baro_height;
+            e->baro_offset_valid = 1U;
+            e->initialized = 1U;
+        }
+        else if (tof_healthy != 0U)
+        {
+            /* TOF tot: bam offset baro de san sang du phong */
+            const float off = e->h - e->baro_height;
+            if (e->baro_offset_valid == 0U)
+            {
+                e->baro_offset = off;
+                e->baro_offset_valid = 1U;
+            }
+            else
+            {
+                e->baro_offset += ALT_BARO_OFFSET_ALPHA * (off - e->baro_offset);
+            }
+        }
+        else if (e->baro_offset_valid != 0U)
+        {
+            alt_est_correct(e, e->baro_height + e->baro_offset, ALT_EST_TAU_BARO_S, dt);
+        }
+    }
+
+    /* ---------- 4. Trang thai ---------- */
+    if (tof_healthy != 0U)
+        e->source = ALT_SRC_TOF;
+    else if ((baro_ready != 0U) && (e->baro_offset_valid != 0U))
+        e->source = ALT_SRC_BARO;
+    else
+        e->source = ALT_SRC_NONE;
+
+    e->valid = (uint8_t)((e->initialized != 0U) && (e->source != ALT_SRC_NONE));
+}
+
+/* =========================================================
+ *                ALTITUDE HOLD
+ *  z_sp --P--> vz_sp (+ feedforward can ga) --PI--> a_cmd
+ *  thrust = hover_thrust * (1 + a_cmd / g)
+ *  Can ga: giua (+-deadband) = giu, len/xuong = toc do leo/ha.
+ * ========================================================= */
+static void alt_hold_disengage(ControlSystem_t *sys)
+{
+    sys->alt_hold.engaged = 0U;
+    sys->signals.alt_hold_active = 0U;
+    sys->signals.velocity_sp.vz = 0.0f;
+    /* Tra quyen ve can ga ngay, khong doi frame receiver tiep theo */
+    sys->signals.thrust_sp = sys->signals.thrust_manual;
+    PID_Reset(&sys->position_ctrl.z);
+    PID_Reset(&sys->velocity_ctrl.vz);
+}
+
+void AltHold_Update(ControlSystem_t *sys, uint8_t allow)
+{
+    AltHold_t *ah = &sys->alt_hold;
+    AltitudeEstimator_t *e = &sys->alt_est;
+    ControlSignals_t *sig = &sys->signals;
+
+    const float dt = 1.0f / (float)VELOCITY_LOOP_HZ;
+    const float g = (sys->sensor.imu.g_est > 0.1f) ? sys->sensor.imu.g_est : GRAVITY;
+    const float mg = DRONE_MASS * g;
+    const float stick = sig->throttle_stick;
+
+    const uint8_t want = (allow != 0U) && (e->valid != 0U) && (stick > ALT_STICK_CUT);
+    if (want == 0U)
+    {
+        if (ah->engaged != 0U)
+            alt_hold_disengage(sys);
+        return;
+    }
+
+    /* ---- Vao giu do cao: chup do cao + luc day hien tai (khong giat) ---- */
+    if (ah->engaged == 0U)
+    {
+        ah->engaged = 1U;
+        sig->alt_hold_active = 1U;
+        sig->position_sp.z = e->h;
+        e->reset_delta = 0.0f;
+        ah->hover_thrust = clampf(sig->thrust_sp, 0.5f * mg, 1.5f * mg);
+        PID_Reset(&sys->position_ctrl.z);
+        PID_Reset(&sys->velocity_ctrl.vz);
+    }
+
+    /* ---- Doi dia hinh: dich setpoint cung luong voi estimator ---- */
+    sig->position_sp.z += e->reset_delta;
+    e->reset_delta = 0.0f;
+
+    /* ---- Can ga -> toc do leo/ha ---- */
+    const float s = stick - ALT_STICK_CENTER;
+    float vz_stick = 0.0f;
+    if (s > ALT_STICK_DEADBAND)
+        vz_stick = (s - ALT_STICK_DEADBAND) /
+                   ((1.0f - ALT_STICK_CENTER) - ALT_STICK_DEADBAND) * ALT_CLIMB_RATE_MAX;
+    else if (s < -ALT_STICK_DEADBAND)
+        vz_stick = (s + ALT_STICK_DEADBAND) /
+                   (ALT_STICK_CENTER - ALT_STICK_DEADBAND) * ALT_DESCEND_RATE_MAX;
+
+    /* Setpoint chay theo can ga, bi "xich" quanh h de khong tich luy */
+    sig->position_sp.z += vz_stick * dt;
+    sig->position_sp.z = clampf(sig->position_sp.z,
+                                e->h - ALT_SP_LEASH_M, e->h + ALT_SP_LEASH_M);
+
+    /* ---- Vong do cao (P) + feedforward ---- */
+    float vz_sp = PID_Update(&sys->position_ctrl.z, sig->position_sp.z, e->h, dt, 0U)
+                  + vz_stick;
+    vz_sp = clampf(vz_sp, -ALT_VZ_MAX, ALT_VZ_MAX);
+    sig->velocity_sp.vz = vz_sp;
+
+    /* ---- Vong van toc (PI) -> gia toc -> luc day ---- */
+    const float a_cmd = PID_Update(&sys->velocity_ctrl.vz, vz_sp, e->v, dt, 0U);
+
+    float thrust = ah->hover_thrust * (1.0f + a_cmd / g);
+    thrust = clampf(thrust, ALT_THRUST_MIN_RATIO * mg, ALT_THRUST_MAX_RATIO * mg);
+    sig->thrust_sp = thrust;
 }

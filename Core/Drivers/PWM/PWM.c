@@ -27,20 +27,24 @@ static inline void Motor_Write(Motor_t *m, uint32_t value)
 
 /* ================= INIT ================= */
 void PWM_Init(void)
-{    /* Start Motor PWM (TIM2) */
-    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
-    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
-    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_3);
-    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_4);
+{
     /* Map CCR registers */
     motor.FL.ccr = &TIM2->CCR1;
     motor.FR.ccr = &TIM2->CCR4;
     motor.BL.ccr = &TIM2->CCR3;
     motor.BR.ccr = &TIM2->CCR2;
 
+    /* Nap gia tri min throttle TRUOC khi bat output de xung dau tien da la 1000us */
+    PWM_Motor_Write_All(CCR_MIN, CCR_MIN, CCR_MIN, CCR_MIN);
+
+    /* Start Motor PWM (TIM2) */
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_3);
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_4);
+
     /* Start Encoder DMA (TIM5) */
     HAL_TIM_IC_Start_DMA(&htim5, TIM_CHANNEL_2, rpm_buffer, RPM_BUFFER_SIZE);
-    PWM_Motor_Write_All(CCR_MIN, CCR_MIN, CCR_MIN, CCR_MIN);
 }
 
 /* ================= RC COMMAND ================= */
