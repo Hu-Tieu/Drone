@@ -418,7 +418,11 @@ typedef struct {
 #define ALT_ACC_MAX              3.0f    /* [m/s^2]   gioi han gia toc lenh */
 #define ALT_CLIMB_RATE_MAX       0.5f    /* [m/s]     can ga het len */
 #define ALT_DESCEND_RATE_MAX     0.4f    /* [m/s]     can ga het xuong */
-#define ALT_STICK_CENTER         0.5f    /* can ga giua = giu do cao */
+#define ALT_STICK_CENTER         0.5f    /* (mac dinh) can ga giua = giu do cao */
+/* Luc vao giu do cao, vi tri can ga hien tai duoc chot lam "giua" (kep trong
+ * khoang nay) -> can de yen o muc hover ga tay thi giu, +-DEADBAND quanh do */
+#define ALT_STICK_CENTER_MIN     0.35f
+#define ALT_STICK_CENTER_MAX     0.65f
 #define ALT_STICK_DEADBAND       0.1f    /* +-0.1 quanh giua = giu do cao */
 #define ALT_STICK_CUT            0.08f   /* keo ga sat day -> thoat giu do cao */
 #define ALT_SP_LEASH_M           0.5f    /* setpoint khong cach h qua 0.5 m */
@@ -483,6 +487,7 @@ typedef struct {
     uint8_t releasing;       /* 1 = dang chuyen muot ve ga tay */
     float   release_t;       /* [s] da chuyen duoc bao lau */
     float   thrust_release;  /* [N] luc day luc bat dau thoat */
+    float   stick_center;    /* can ga "giua" chot luc vao giu do cao */
 } AltHold_t;
 /* ============================================================
  *                      MAIN CONTROL SYSTEM

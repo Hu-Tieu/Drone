@@ -643,6 +643,7 @@ void Controller_Init(ControlSystem_t *sys)
     sys->alt_hold.releasing = 0U;
     sys->alt_hold.release_t = 0.0f;
     sys->alt_hold.thrust_release = 0.0f;
+    sys->alt_hold.stick_center = ALT_STICK_CENTER;
 
     /* --- Motor commands --- */
     sig->motor_desired.fl = 0.0f;
@@ -1763,6 +1764,7 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
     if (ah->engaged == 0U)
     {
         ah->engaged = 1U;
+        ah->stick_center = clampf(stick, ALT_STICK_CENTER_MIN, ALT_STICK_CENTER_MAX);
         sig->alt_hold_active = 1U;
         sig->position_sp.z = e->h + clampf(e->v * ALT_ENGAGE_LEAD_S,
                                            -ALT_ENGAGE_LEAD_MAX_M, ALT_ENGAGE_LEAD_MAX_M);
@@ -1779,14 +1781,17 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
     e->reset_delta = 0.0f;
 
     /* ---- Can ga -> toc do leo/ha ---- */
-    const float s = stick - ALT_STICK_CENTER;
+    /* "Giua" = vi tri can ga luc vao giu do cao (chot o engage), khong phai 0.5 co
+     * dinh: can de yen o muc hover ga tay (~0.39) -> giu, khong tut dan */
+    const float center = ah->stick_center;
+    const float s = stick - center;
     float vz_stick = 0.0f;
     if (s > ALT_STICK_DEADBAND)
         vz_stick = (s - ALT_STICK_DEADBAND) /
-                   ((1.0f - ALT_STICK_CENTER) - ALT_STICK_DEADBAND) * ALT_CLIMB_RATE_MAX;
+                   ((1.0f - center) - ALT_STICK_DEADBAND) * ALT_CLIMB_RATE_MAX;
     else if (s < -ALT_STICK_DEADBAND)
         vz_stick = (s + ALT_STICK_DEADBAND) /
-                   (ALT_STICK_CENTER - ALT_STICK_DEADBAND) * ALT_DESCEND_RATE_MAX;
+                   (center - ALT_STICK_DEADBAND) * ALT_DESCEND_RATE_MAX;
 
     /* Setpoint chay theo can ga, bi "xich" quanh h de khong tich luy */
     sig->position_sp.z += vz_stick * dt;
