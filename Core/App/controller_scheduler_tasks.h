@@ -65,6 +65,17 @@ void Scheduler_ImuWatchdog(SchedulerContext_t *ctx);
 /* So lan watchdog IMU da tat motor tu luc boot (Live Expressions) */
 extern volatile uint32_t g_imu_stall_cut_count;
 
+/* Chan doan gui qua telemetry (Packet5). Gia tri max / RMS tinh tu lan doc truoc. */
+typedef struct {
+    uint16_t loop_max_us;     /* tac vu main loop chay lau nhat [us] */
+    uint8_t  loop_max_task;   /* chi so trong scheduler_tasks[] cua tac vu do */
+    uint16_t tof_read_max_us; /* doc TOF (I2C1, blocking) lau nhat [us] */
+    float    gyro_vib_rms;    /* [rad/s] RMS(gyro tho - gyro da loc) roll/pitch/yaw */
+    float    accel_vib_rms;   /* [m/s^2] RMS(accel tho - accel da loc) */
+} SchedulerDiag_t;
+/* Lay so lieu va bat dau cua so moi */
+void Scheduler_DiagSnapshot(SchedulerDiag_t *out);
+
 #ifdef __cplusplus
 }
 #endif

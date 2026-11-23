@@ -166,6 +166,21 @@ typedef struct __attribute__((packed))
 #define TELEM_CF_BIAS_SCALE              100000.0f
 /* Packet4.mag_*: [uT] * TELEM_MAG_SCALE (int16, 0.01 uT / LSB, +-327 uT) */
 #define TELEM_MAG_SCALE                  100.0f
+/* Packet4.alt_*: m, m/s, m/s^2 * TELEM_SCALE (int16, 1 mm / LSB) */
+/* Packet4.alt_flags */
+#define TELEM_ALT_ENGAGED                0x01U   /* dang giu do cao */
+#define TELEM_ALT_VALID                  0x02U   /* estimator dung duoc */
+#define TELEM_ALT_SOURCE_SHIFT           2U      /* bit 2..3 = AltSource_t */
+#define TELEM_ALT_SOURCE_MASK            0x0CU
+#define TELEM_ALT_TOF_REJECTED           0x10U   /* mau TOF cuoi bi loai (ngoai cong) */
+#define TELEM_ALT_BLENDING               0x20U   /* dang chuyen muot ga tay -> giu do cao */
+/* Packet4.throttle_stick: can ga [0..1] * 255 */
+#define TELEM_THROTTLE_SCALE             255.0f
+/* Packet5 chan doan rung */
+#define TELEM_VIB_GYRO_SCALE             100.0f   /* deg/s * 100 */
+#define TELEM_VIB_ACCEL_SCALE            1000.0f  /* m/s^2 * 1000 */
+/* Packet4.ctrl_flags */
+#define TELEM_CTRL_PID_RATE_ANGLE_SET    0x01U   /* da nhan PID Rate+Angle tu PC */
 /* Packet5.kf: KF dang dung [N/(rad/s)^2] * TELEM_KF_SCALE (uint16, 1e-8 / LSB) */
 #define TELEM_KF_SCALE                   1.0e8f
 
@@ -387,7 +402,18 @@ typedef struct __attribute__((packed))
     uint8_t  cf_weight_phi; /* trong so accel CF * TELEM_CF_WEIGHT_SCALE */
     uint8_t  cf_weight_theta;
 
-    uint8_t  reserved[17];
+    /* ---- Altitude estimator / hold ---- */
+    int16_t  alt_h;         /* do cao uoc luong [m] * TELEM_SCALE */
+    int16_t  alt_v;         /* van toc dung (len +) [m/s] * TELEM_SCALE */
+    int16_t  alt_z_sp;      /* setpoint do cao [m] * TELEM_SCALE */
+    int16_t  alt_vz_sp;     /* setpoint van toc [m/s] * TELEM_SCALE */
+    int16_t  alt_tof_h;     /* mau TOF cuoi da bu nghieng [m] * TELEM_SCALE */
+    int16_t  alt_accel_bias;/* bias accel z hoc duoc [m/s^2] * TELEM_SCALE */
+    uint8_t  alt_flags;     /* TELEM_ALT_* */
+    uint8_t  throttle_stick;/* can ga * TELEM_THROTTLE_SCALE */
+    uint8_t  ctrl_flags;    /* TELEM_CTRL_* */
+
+    uint8_t  reserved[2];
 
 } Packet4_t;
 
@@ -408,7 +434,16 @@ typedef struct __attribute__((packed))
     uint8_t  motor_test;     /* MOTOR_TEST_STATUS_* (PWM.h) */
     uint16_t motor_test_duty; /* duty * 1000 dang test */
 
-    uint8_t  reserved[16];
+    /* ---- Chan doan (max / RMS tu goi Packet5 truoc) ---- */
+    uint16_t imu_overflow;   /* tong mau gyro bo vi hang doi day (main bi chan > 20 ms) */
+    uint16_t imu_dropped;    /* tong mau gyro mat vi lenh doc bi hoan chong */
+    uint8_t  imu_max_depth;  /* hang doi gyro sau nhat (1 = 1.25 ms tre) */
+    uint8_t  loop_max_task;  /* chi so tac vu chay lau nhat (scheduler_tasks[]) */
+    uint16_t loop_max_us;    /* thoi gian tac vu do [us] */
+    uint16_t tof_read_max_us;/* doc TOF lau nhat [us] */
+    uint16_t rf_max_rt;      /* tong so lan nRF24 gui that bai (MAX_RT) */
+    uint16_t gyro_vib;       /* RMS rung gyro [deg/s] * TELEM_VIB_GYRO_SCALE */
+    uint16_t accel_vib;      /* RMS rung accel [m/s^2] * TELEM_VIB_ACCEL_SCALE */
 
 } Packet5_t;
 
@@ -481,5 +516,7 @@ void NRF24_ResetLink(void);
 void NRF24_Send(void);
 void NRF24_BindControlSystem(ControlSystem_t *sys);
 bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t length);
+/* 1 = da nhan PID Rate+Angle tu PC tu khi MCU khoi dong (chua co thi cam ARM) */
+uint8_t NRF24_IsRateAnglePidReceived(void);
 
 #endif

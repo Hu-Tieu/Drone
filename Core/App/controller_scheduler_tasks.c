@@ -8,6 +8,28 @@
 #include "TOF/tof.h"
 #include "Battery/battery.h"
 #include <string.h>
+#include <math.h>
+
+/* ---------------- Chan doan (telemetry Packet5, xem Scheduler_DiagSnapshot) ------- */
+static uint32_t diag_loop_max_cyc = 0U;
+static uint8_t  diag_loop_max_task = 0U;
+static uint32_t diag_tof_max_cyc = 0U;
+static float    diag_gyro_sq = 0.0f;
+static uint32_t diag_gyro_n = 0U;
+static float    diag_accel_sq = 0.0f;
+static uint32_t diag_accel_n = 0U;
+
+static inline uint32_t diag_cycles(void)
+{
+    /* DWT cycle counter (180 MHz). Bat lan dau dung (debugger co the da bat). */
+    if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U)
+    {
+        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+        DWT->CYCCNT = 0U;
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    }
+    return DWT->CYCCNT;
+}
 
 /* mode table moved from header to C file to avoid multiple-definition
    and circular-include problems. */
@@ -326,6 +348,14 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ===================================================== */
 
      Gyro_LPF(&sys->sensor, &sys->state, &sys->estimator, &sys->gyro_lpf);
+     {
+         /* Rung: phan gyro tho ma LPF da loai (thanh phan tan so cao, vd cong huong) */
+         const float dx = sys->sensor.imu.gx - (sys->state.omega_body.x + sys->state.rate_offset.x);
+         const float dy = sys->sensor.imu.gy - (sys->state.omega_body.y + sys->state.rate_offset.y);
+         const float dz = sys->sensor.imu.gz - (sys->state.omega_body.z + sys->state.rate_offset.z);
+         diag_gyro_sq += dx * dx + dy * dy + dz * dz;
+         diag_gyro_n++;
+     }
      Estimator_Angle(&sys->state, &sys->estimator, GYRO_ANGLE);
 
     uint8_t pid_active = control_pid_enabled(sys);
@@ -430,6 +460,14 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (imu_mode >= 1U) {
 
         Accel_LPF(&sys->sensor, &sys->state,&sys->estimator, &sys->accel_lpf);
+        {
+            /* Rung accel: phan accel tho ma LPF da loai */
+            const float dx = sys->sensor.imu.ax - (sys->state.accel_body.x + sys->state.accel_offset.x);
+            const float dy = sys->sensor.imu.ay - (sys->state.accel_body.y + sys->state.accel_offset.y);
+            const float dz = sys->sensor.imu.az - (sys->state.accel_body.z + sys->state.accel_offset.z);
+            diag_accel_sq += dx * dx + dy * dy + dz * dz;
+            diag_accel_n++;
+        }
         sys->state.total_thrust = sys->signals.thrust_sp;
         Estimator_Angle(&sys->state, &sys->estimator, ACCEL_ANGLE);
         cfg = &mode_table[mode];
@@ -464,7 +502,12 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
                       (cfg->enable_velocity != 0U) &&
                       (on_ground == 0U) &&
                       (control_pid_enabled(sys) != 0U));
-        AltHold_Update(sys, alt_hold_allow);
+        /* Dang bay o IDLE/FLIGHT: thoat giu do cao thi chuyen muot ve ga tay */
+        const uint8_t alt_airborne =
+            (uint8_t)(((mode == SYSTEM_MODE_FLIGHT) || (mode == SYSTEM_MODE_IDLE)) &&
+                      (on_ground == 0U) &&
+                      (control_pid_enabled(sys) != 0U));
+        AltHold_Update(sys, alt_hold_allow, alt_airborne);
     }
 
     /* =====================================================
@@ -522,6 +565,12 @@ static void handle_receiver(SchedulerContext_t *ctx) {
         /* Chua nhan offset accel tu PC (khoi dong / reset sensor): cam bay */
         if ((requested_mode == SYSTEM_MODE_FLIGHT) && (AccelOffset_IsValid() == 0U))
             requested_mode = SYSTEM_MODE_SAFETY;
+        /* Chua nhan PID Rate+Angle tu PC tu khi khoi dong (vd vua cam lai STM32):
+         * PID mac dinh firmware khong phai bo da tune -> khong cho ARM IDLE / FLIGHT.
+         * Chi chan tu SAFETY; TEST (thu motor) van cho phep. */
+        if ((NRF24_IsRateAnglePidReceived() == 0U) && (mode == SYSTEM_MODE_SAFETY) &&
+            ((requested_mode == SYSTEM_MODE_IDLE) || (requested_mode == SYSTEM_MODE_FLIGHT)))
+            requested_mode = SYSTEM_MODE_SAFETY;
         /* Pin yeu: khong cho ARM bat ky mode nao tu SAFETY. Da ARM roi thi
          * khong cat giua chung (tranh roi khi sut ap luc tai nang). */
         if ((vbat_low != 0U) && (mode == SYSTEM_MODE_SAFETY))
@@ -570,7 +619,11 @@ static void handle_gps(SchedulerContext_t *ctx) {
 static void handle_tof(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     if (tof_enabled) {
+        const uint32_t c0 = diag_cycles();
         uint8_t sample_valid = TOF_distance(&tof_last_distance_mm);
+        const uint32_t dc = DWT->CYCCNT - c0;
+        if (dc > diag_tof_max_cyc)
+            diag_tof_max_cyc = dc;
         uint16_t epoch = (uint16_t)(tof_sample_sequence & 0x4000U);
         uint16_t sample_count = (uint16_t)((tof_sample_sequence + 1U) & 0x3FFFU);
         tof_sample_sequence = (uint16_t)(epoch | sample_count |
@@ -605,13 +658,43 @@ const SchedulerTask_t scheduler_tasks[] = {
 };
 const int num_scheduler_tasks = sizeof(scheduler_tasks) / sizeof(scheduler_tasks[0]);
 
+/* ---------------- Chan doan (telemetry Packet5) ---------------- */
+static uint16_t diag_cyc_to_us(uint32_t cyc)
+{
+    const uint32_t us = cyc / (SystemCoreClock / 1000000U);
+    return (uint16_t)((us > 65535U) ? 65535U : us);
+}
+
+void Scheduler_DiagSnapshot(SchedulerDiag_t *out)
+{
+    out->loop_max_us = diag_cyc_to_us(diag_loop_max_cyc);
+    out->loop_max_task = diag_loop_max_task;
+    out->tof_read_max_us = diag_cyc_to_us(diag_tof_max_cyc);
+    out->gyro_vib_rms = (diag_gyro_n > 0U) ? sqrtf(diag_gyro_sq / (float)diag_gyro_n) : 0.0f;
+    out->accel_vib_rms = (diag_accel_n > 0U) ? sqrtf(diag_accel_sq / (float)diag_accel_n) : 0.0f;
+
+    diag_loop_max_cyc = 0U;
+    diag_tof_max_cyc = 0U;
+    diag_gyro_sq = 0.0f;
+    diag_gyro_n = 0U;
+    diag_accel_sq = 0.0f;
+    diag_accel_n = 0U;
+}
+
 /* ---------------- Scheduler runner ---------------- */
 void Scheduler_RunTasks(uint32_t *pending_flags, SchedulerContext_t *ctx) {
     for (const SchedulerTask_t *t = scheduler_tasks;
          t < scheduler_tasks + num_scheduler_tasks; ++t) {
         if (*pending_flags & t->flag) {
             *pending_flags &= ~t->flag;
+            const uint32_t c0 = diag_cycles();
             t->handler(ctx);
+            const uint32_t dc = DWT->CYCCNT - c0;
+            if (dc > diag_loop_max_cyc)
+            {
+                diag_loop_max_cyc = dc;
+                diag_loop_max_task = (uint8_t)(t - scheduler_tasks);
+            }
         }
     }
 }

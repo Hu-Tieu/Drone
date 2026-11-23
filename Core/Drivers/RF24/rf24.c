@@ -4,6 +4,7 @@
 #include "controller_scheduler.h"
 #include "controller_scheduler_tasks.h"
 #include "IMU/accel_offset.h"
+#include "IMU/imu.h"
 #include "PWM/PWM.h"
 #include <string.h>
 extern SPI_HandleTypeDef hspi1;
@@ -12,6 +13,28 @@ static ControlSystem_t *g_rf24_sys = NULL;
 static PidRxAssembler_t g_pid_rx = {0};
 static uint8_t g_last_pid_code = 0;
 static uint16_t g_last_pid_seq16 = 0;
+/* 1 = da nhan PID Rate+Angle tu PC tu khi MCU khoi dong. Nam ngoai sys nen giu qua
+ * reset sensor (PID cung duoc giu qua reset sensor trong main.c), mat khi MCU reset. */
+static uint8_t g_rate_angle_pid_received = 0U;
+/* So lan gui telemetry that bai (het so lan gui lai, MAX_RT) tu khi khoi dong */
+static uint16_t g_rf_max_rt_count = 0U;
+
+static uint16_t u32_to_u16_sat(uint32_t v)
+{
+    return (uint16_t)((v > 65535U) ? 65535U : v);
+}
+
+static uint16_t f32_to_u16_sat(float v)
+{
+    if (!(v > 0.0f))
+        return 0U;
+    return (uint16_t)((v > 65535.0f) ? 65535.0f : v + 0.5f);
+}
+
+uint8_t NRF24_IsRateAnglePidReceived(void)
+{
+    return g_rate_angle_pid_received;
+}
 
 uint8_t sending = 0;
 uint16_t sequence = 0;
@@ -473,6 +496,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
         applyPid3(&sys->rate_ctrl.p, &sys->rate_ctrl.q, &sys->rate_ctrl.r, rate_gains);
         applyPid3(&sys->angle_ctrl.roll, &sys->angle_ctrl.pitch, &sys->angle_ctrl.yaw, angle_gains);
 
+        g_rate_angle_pid_received = 1U;
         g_last_pid_code = 1;
         g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
 
@@ -701,6 +725,23 @@ static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->cf_bias_theta = f32_to_i16(sys->estimator.theta.bias, TELEM_CF_BIAS_SCALE);
     p->cf_weight_phi = f32_to_u8_weight(sys->estimator.phi.accel_weight);
     p->cf_weight_theta = f32_to_u8_weight(sys->estimator.theta.accel_weight);
+
+    const AltitudeEstimator_t *e = &sys->alt_est;
+    p->alt_h = f32_to_i16(e->h, TELEM_SCALE);
+    p->alt_v = f32_to_i16(e->v, TELEM_SCALE);
+    p->alt_z_sp = f32_to_i16(sys->signals.position_sp.z, TELEM_SCALE);
+    p->alt_vz_sp = f32_to_i16(sys->signals.velocity_sp.vz, TELEM_SCALE);
+    p->alt_tof_h = f32_to_i16(e->tof_height, TELEM_SCALE);
+    p->alt_accel_bias = f32_to_i16(e->accel_bias, TELEM_SCALE);
+    p->alt_flags = (uint8_t)(
+        ((sys->alt_hold.engaged != 0U) ? TELEM_ALT_ENGAGED : 0U) |
+        ((e->valid != 0U) ? TELEM_ALT_VALID : 0U) |
+        (((uint8_t)e->source << TELEM_ALT_SOURCE_SHIFT) & TELEM_ALT_SOURCE_MASK) |
+        ((e->tof_rejected != 0U) ? TELEM_ALT_TOF_REJECTED : 0U) |
+        (((sys->alt_hold.engaged != 0U) && (sys->alt_hold.blend < 1.0f))
+            ? TELEM_ALT_BLENDING : 0U));
+    p->throttle_stick = f32_to_u8_weight(sys->signals.throttle_stick);
+    p->ctrl_flags = (uint8_t)((g_rate_angle_pid_received != 0U) ? TELEM_CTRL_PID_RATE_ANGLE_SET : 0U);
 }
 
 static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
@@ -722,6 +763,23 @@ static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
     PWM_GetMotorMap(p->motor_map);
     p->motor_test = PWM_MotorTest_Status();
     p->motor_test_duty = PWM_MotorTest_DutyX1000();
+
+    /* Chan doan: so lieu tu goi Packet5 truoc (cua so ~8 frame) */
+    {
+        SchedulerDiag_t dg;
+        Scheduler_DiagSnapshot(&dg);
+        p->imu_overflow = u32_to_u16_sat(imu_queue_stats.overflow);
+        p->imu_dropped = u32_to_u16_sat(imu_queue_stats.dropped);
+        p->imu_max_depth = (uint8_t)((imu_queue_stats.max_depth > 255U) ? 255U
+                                                                         : imu_queue_stats.max_depth);
+        imu_queue_stats.max_depth = 0U;   /* cua so moi */
+        p->loop_max_task = dg.loop_max_task;
+        p->loop_max_us = dg.loop_max_us;
+        p->tof_read_max_us = dg.tof_read_max_us;
+        p->rf_max_rt = g_rf_max_rt_count;
+        p->gyro_vib = f32_to_u16_sat(dg.gyro_vib_rms * (180.0f / (float)M_PI) * TELEM_VIB_GYRO_SCALE);
+        p->accel_vib = f32_to_u16_sat(dg.accel_vib_rms * TELEM_VIB_ACCEL_SCALE);
+    }
 }
 
 static int32_t m_to_cm_i32(float m)
@@ -814,6 +872,8 @@ void NRF24_IRQHandler(void)
 
     if (status & STATUS_MAX_RT)
     {
+        if (g_rf_max_rt_count < 0xFFFFU)
+            g_rf_max_rt_count++;
         writeReg(REG_STATUS, STATUS_MAX_RT);
         flushTX();
         RF24_CE_LOW();

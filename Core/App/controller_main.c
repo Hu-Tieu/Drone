@@ -638,6 +638,11 @@ void Controller_Init(ControlSystem_t *sys)
     AltEst_Reset(&sys->alt_est);
     sys->alt_hold.engaged = 0U;
     sys->alt_hold.hover_thrust = 0.0f;
+    sys->alt_hold.thrust_engage = 0.0f;
+    sys->alt_hold.blend = 1.0f;
+    sys->alt_hold.releasing = 0U;
+    sys->alt_hold.release_t = 0.0f;
+    sys->alt_hold.thrust_release = 0.0f;
 
     /* --- Motor commands --- */
     sig->motor_desired.fl = 0.0f;
@@ -1411,7 +1416,12 @@ void AltEst_Reset(AltitudeEstimator_t *e)
     e->tof_last_seq = tof_sample_sequence;   /* bo qua mau cu tu truoc reset */
     e->tof_last_ms = 0U;
     e->tof_reject_count = 0U;
+    e->tof_rejected = 0U;
+    e->tof_rej_h = 0.0f;
+    e->tof_rej_ms = 0U;
     e->tof_height = 0.0f;
+    e->corr_err = 0.0f;
+    e->corr_left_s = 0.0f;
 
     e->baro_height = 0.0f;
     e->baro_offset = 0.0f;
@@ -1427,12 +1437,8 @@ static inline float baro_pressure_to_altitude(float pressure_pa)
     return 44330.0f * (1.0f - powf(pressure_pa / 101325.0f, 0.1902949f));
 }
 
-static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, float dt_meas)
+static void alt_est_apply(AltitudeEstimator_t *e, float err, float tau, float dt_meas)
 {
-    /* k1 * dt <= 1 de khong vot qua phep do */
-    dt_meas = clampf(dt_meas, 0.0f, tau / 3.0f);
-
-    const float err = h_meas - e->h;
     const float k1 = 3.0f / tau;
     const float k2 = 3.0f / (tau * tau);
     const float k3 = 1.0f / (tau * tau * tau);
@@ -1442,6 +1448,13 @@ static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, flo
     /* accel doc cao (+bias) -> h vuot -> err < 0 -> bias tang */
     e->accel_bias -= k3 * err * dt_meas;
     e->accel_bias = clampf(e->accel_bias, -ALT_EST_BIAS_MAX, ALT_EST_BIAS_MAX);
+}
+
+static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, float dt_meas)
+{
+    /* k1 * dt <= 1 de khong vot qua phep do */
+    dt_meas = clampf(dt_meas, 0.0f, tau / 3.0f);
+    alt_est_apply(e, h_meas - e->h, tau, dt_meas);
 }
 
 void AltEst_Update(ControlSystem_t *sys)
@@ -1457,6 +1470,14 @@ void AltEst_Update(ControlSystem_t *sys)
                                ALT_EST_ACCEL_LIMIT) - e->accel_bias;
         e->h += e->v * dt + 0.5f * a * dt * dt;
         e->v += a * dt;
+
+        /* Rai phan sua cua mau TOF cuoi deu theo thoi gian (tong luong sua nhu cu) */
+        if (e->corr_left_s > 0.0f)
+        {
+            const float d = (e->corr_left_s < dt) ? e->corr_left_s : dt;
+            alt_est_apply(e, e->corr_err, ALT_EST_TAU_TOF_S, d);
+            e->corr_left_s -= d;
+        }
     }
 
     /* ---------- 2. TOF (moi khi co mau moi) ----------
@@ -1484,26 +1505,61 @@ void AltEst_Update(ControlSystem_t *sys)
                 e->v = 0.0f;
                 e->initialized = 1U;
                 e->tof_last_ms = now;
-            }
-            else if (fabsf(h_tof - e->h) > ALT_TOF_JUMP_M)
-            {
-                /* Nhay lon: gai nhieu hoac doi dia hinh (bay qua ban). Neu lap lai
-                 * -> dia hinh moi: dich h (va setpoint) de giu do cao tuyet doi */
-                if (++e->tof_reject_count >= ALT_TOF_JUMP_CONFIRM)
-                {
-                    const float jump = h_tof - e->h;
-                    e->h += jump;
-                    e->baro_offset += jump;
-                    e->reset_delta += jump;
-                    e->tof_reject_count = 0U;
-                    e->tof_last_ms = now;
-                }
+                e->tof_rejected = 0U;
+                e->corr_left_s = 0.0f;
             }
             else
             {
-                e->tof_reject_count = 0U;
-                alt_est_correct(e, h_tof, ALT_EST_TAU_TOF_S, dt_meas);
-                e->tof_last_ms = now;
+                /* Cong noi rong dan theo thoi gian tu mau tot cuoi (estimator chi chay
+                 * bang accel trong luc do nen sai so tang dan) */
+                const float since = (float)(now - e->tof_last_ms) * 0.001f;
+                const float gate = ALT_TOF_GATE_M + ALT_TOF_GATE_GROW_M_S * since;
+
+                if (fabsf(h_tof - e->h) <= gate)
+                {
+                    e->tof_reject_count = 0U;
+                    e->tof_rejected = 0U;
+                    /* Khong sua 1 cuc: rai deu trong khoang thoi gian toi mau sau
+                     * (~dt_meas). Mau moi thay the phan con lai (sai so moi da gom no) */
+                    e->corr_err = h_tof - e->h;
+                    e->corr_left_s = clampf(dt_meas, 0.0f, ALT_EST_TAU_TOF_S / 3.0f);
+                    e->tof_last_ms = now;
+                }
+                else
+                {
+                    /* Ngoai cong: gai, TOF do nham (tuong / vat khac), hoac doi dia hinh.
+                     * Chi chap nhan muc moi khi cac mau bi loai lien tiep chuyen dong
+                     * KHOP van toc uoc luong tu accel. TOF dung yen trong khi drone dang
+                     * ha (loi 23/11) -> khong khop -> khong bao gio duoc nhan. */
+                    uint8_t consistent = 0U;
+                    if ((e->tof_reject_count > 0U) && (e->tof_rej_ms != 0U))
+                    {
+                        const float dts = (float)(now - e->tof_rej_ms) * 0.001f;
+                        if ((dts > 0.0f) && (dts < 0.5f))
+                        {
+                            const float slope = (h_tof - e->tof_rej_h) / dts;
+                            consistent = (uint8_t)(fabsf(slope - e->v) <= ALT_TOF_SLOPE_TOL_M_S);
+                        }
+                    }
+                    e->tof_reject_count = (consistent != 0U)
+                        ? (uint8_t)(e->tof_reject_count + 1U) : 1U;
+                    e->tof_rej_h = h_tof;
+                    e->tof_rej_ms = now;
+                    e->tof_rejected = 1U;
+
+                    if (e->tof_reject_count > ALT_TOF_JUMP_CONFIRM)
+                    {
+                        /* Muc moi: dich h (va setpoint qua reset_delta) -> khong giat */
+                        const float jump = h_tof - e->h;
+                        e->h += jump;
+                        e->baro_offset += jump;
+                        e->reset_delta += jump;
+                        e->tof_reject_count = 0U;
+                        e->tof_rejected = 0U;
+                        e->corr_left_s = 0.0f;
+                        e->tof_last_ms = now;
+                    }
+                }
             }
             e->tof_height = h_tof;
         }
@@ -1576,18 +1632,35 @@ void AltEst_Update(ControlSystem_t *sys)
  *  thrust = hover_thrust * (1 + a_cmd / g)
  *  Can ga: giua (+-deadband) = giu, len/xuong = toc do leo/ha.
  * ========================================================= */
-static void alt_hold_disengage(ControlSystem_t *sys)
+/* Tra quyen ve ga tay ngay */
+static void alt_hold_release_now(ControlSystem_t *sys)
 {
-    sys->alt_hold.engaged = 0U;
+    sys->alt_hold.releasing = 0U;
     sys->signals.alt_hold_active = 0U;
-    sys->signals.velocity_sp.vz = 0.0f;
-    /* Tra quyen ve can ga ngay, khong doi frame receiver tiep theo */
     sys->signals.thrust_sp = sys->signals.thrust_manual;
-    PID_Reset(&sys->position_ctrl.z);
-    PID_Reset(&sys->velocity_ctrl.vz);
 }
 
-void AltHold_Update(ControlSystem_t *sys, uint8_t allow)
+static void alt_hold_disengage(ControlSystem_t *sys, uint8_t ramp)
+{
+    AltHold_t *ah = &sys->alt_hold;
+    ah->engaged = 0U;
+    sys->signals.velocity_sp.vz = 0.0f;
+    PID_Reset(&sys->position_ctrl.z);
+    PID_Reset(&sys->velocity_ctrl.vz);
+
+    if (ramp != 0U)
+    {
+        /* Giu alt_hold_active = 1 de Receiver_Mapping khong ghi de thrust_sp;
+         * AltHold_Update chuyen muot ve ga tay trong ALT_RELEASE_S */
+        ah->releasing = 1U;
+        ah->release_t = 0.0f;
+        ah->thrust_release = sys->signals.thrust_sp;
+        return;
+    }
+    alt_hold_release_now(sys);
+}
+
+void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
 {
     AltHold_t *ah = &sys->alt_hold;
     AltitudeEstimator_t *e = &sys->alt_est;
@@ -1597,23 +1670,56 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow)
     const float g = (sys->sensor.imu.g_est > 0.1f) ? sys->sensor.imu.g_est : GRAVITY;
     const float mg = DRONE_MASS * g;
     const float stick = sig->throttle_stick;
+    const uint8_t stick_cut = (uint8_t)(stick <= ALT_STICK_CUT);
 
-    const uint8_t want = (allow != 0U) && (e->valid != 0U) && (stick > ALT_STICK_CUT);
+    uint8_t want = (uint8_t)((allow != 0U) && (e->valid != 0U) && (stick_cut == 0U));
+    /* Chi BAT khi da cao hon ALT_ENGAGE_MIN_H_M (cat canh bang ga tay o FLIGHT);
+     * da giu roi thi ha thap hon van giu (ha canh bang can ga) */
+    if ((ah->engaged == 0U) && (e->h < ALT_ENGAGE_MIN_H_M))
+        want = 0U;
+
     if (want == 0U)
     {
         if (ah->engaged != 0U)
-            alt_hold_disengage(sys);
+            alt_hold_disengage(sys, (uint8_t)((airborne != 0U) && (stick_cut == 0U)));
+
+        if (ah->releasing != 0U)
+        {
+            if ((airborne == 0U) || (stick_cut != 0U))
+            {
+                alt_hold_release_now(sys);   /* cham dat / SAFETY / keo ga sat day */
+            }
+            else
+            {
+                ah->release_t += dt;
+                const float f = ah->release_t / ALT_RELEASE_S;
+                if (f >= 1.0f)
+                    alt_hold_release_now(sys);
+                else
+                    sig->thrust_sp = ah->thrust_release +
+                                     f * (sig->thrust_manual - ah->thrust_release);
+            }
+        }
         return;
     }
 
-    /* ---- Vao giu do cao: chup do cao + luc day hien tai (khong giat) ---- */
+    /* Dang chuyen ve ga tay ma lai du dieu kien: vao lai, tron tu thrust hien tai */
+    ah->releasing = 0U;
+
+    /* ---- Vao giu do cao ----
+     * Luc day hover = m*g (KF da hieu chinh) thay vi luc day ga tay luc gat:
+     * khong phu thuoc tay ga dang o dau. Chuyen muot tu ga tay trong ALT_ENGAGE_BLEND_S.
+     * Setpoint dat truoc theo van toc de ham lai neu drone dang len / xuong. */
     if (ah->engaged == 0U)
     {
         ah->engaged = 1U;
         sig->alt_hold_active = 1U;
-        sig->position_sp.z = e->h;
+        sig->position_sp.z = e->h + clampf(e->v * ALT_ENGAGE_LEAD_S,
+                                           -ALT_ENGAGE_LEAD_MAX_M, ALT_ENGAGE_LEAD_MAX_M);
         e->reset_delta = 0.0f;
-        ah->hover_thrust = clampf(sig->thrust_sp, 0.5f * mg, 1.5f * mg);
+        ah->hover_thrust = mg;
+        ah->thrust_engage = sig->thrust_sp;
+        ah->blend = 0.0f;
         PID_Reset(&sys->position_ctrl.z);
         PID_Reset(&sys->velocity_ctrl.vz);
     }
@@ -1648,5 +1754,12 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow)
 
     float thrust = ah->hover_thrust * (1.0f + a_cmd / g);
     thrust = clampf(thrust, ALT_THRUST_MIN_RATIO * mg, ALT_THRUST_MAX_RATIO * mg);
+    if (ah->blend < 1.0f)
+    {
+        ah->blend += dt / ALT_ENGAGE_BLEND_S;
+        if (ah->blend > 1.0f)
+            ah->blend = 1.0f;
+        thrust = ah->thrust_engage + ah->blend * (thrust - ah->thrust_engage);
+    }
     sig->thrust_sp = thrust;
 }

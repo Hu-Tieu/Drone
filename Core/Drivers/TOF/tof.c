@@ -19,12 +19,17 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
 {
     uint8_t j;
     uint8_t num_targets = (uint8_t)Result.ZoneResult[0].NumberOfTargets;
+    int8_t best = -1;
+    float best_signal = -1.0f;
 
     if (num_targets > RANGING_SENSOR_NB_TARGET_PER_ZONE)
     {
         num_targets = RANGING_SENSOR_NB_TARGET_PER_ZONE;
     }
 
+    /* Nhieu muc tieu: lay muc tieu hop le co TIN HIEU MANH NHAT (thuong la mat san)
+     * thay vi muc tieu gan nhat - bay cao, vung nhin ~25 do de bat chan ban / mep do
+     * vat lam TOF "dung" sai. */
     for (j = 0; j < num_targets; j++) {
         uint32_t status = Result.ZoneResult[0].Status[j];
         uint32_t dist = Result.ZoneResult[0].Distance[j];
@@ -34,17 +39,25 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
         }
 
         if ((status == 0U) || (status == 6U) || (status == 11U)) {
-            tof_last_distance_mm = (long) dist;
-            if (distance != NULL)
-            {
-                *distance = tof_last_distance_mm;
+            const float signal = Result.ZoneResult[0].Signal[j];
+            if ((best < 0) || (signal > best_signal)) {
+                best = (int8_t)j;
+                best_signal = signal;
             }
-            return 1U;
         }
-
         /* Keep last good sample when status is invalid to avoid jitter spikes. */
     }
-    return 0U;
+
+    if (best < 0) {
+        return 0U;
+    }
+
+    tof_last_distance_mm = (long)Result.ZoneResult[0].Distance[best];
+    if (distance != NULL)
+    {
+        *distance = tof_last_distance_mm;
+    }
+    return 1U;
 }
 
 int32_t TOF_Init(void) {

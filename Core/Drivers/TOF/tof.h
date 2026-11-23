@@ -2,7 +2,9 @@
 #define DRIVERS_SENSOR_TOF_H_
 
 #include <stdint.h>
-#define TIMING_BUDGET           (200U)
+/* 50 ms = 20 Hz. 200 ms cu chi 5 Hz va moi mau la trung binh 200 ms -> estimator
+ * do cao bi giat 5 Hz (thrust rang cua) va TOF cham khi drone len / xuong. */
+#define TIMING_BUDGET           (50U)
 
 extern long tof_last_distance_mm;
 /* Bits 0-13 count ranging events; bit 14 marks ToF reinitialization; bit 15 is validity. */

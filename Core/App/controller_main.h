@@ -378,7 +378,9 @@ typedef struct {
  * ============================================================ */
 
 /* ---- Uoc luong (complementary bac 3: h, v, bias accel) ---- */
-#define ALT_EST_TAU_TOF_S        1.0f    /* hang so thoi gian khi sua bang TOF */
+/* Hang so thoi gian khi sua bang TOF. 2 s: v chu yeu tu accel (da dung trong 2 lan
+ * TOF sai 23/11), TOF chi sua troi cham. 1 s cu -> TOF sai keo ca h lan v theo. */
+#define ALT_EST_TAU_TOF_S        2.0f
 #define ALT_EST_TAU_BARO_S       2.5f    /* sua bang baro (nhieu hon -> cham hon) */
 #define ALT_EST_ACCEL_LIMIT      15.0f   /* [m/s^2] kep accel_world.z (va dap) */
 #define ALT_EST_BIAS_MAX         1.0f    /* [m/s^2] kep bias accel z hoc duoc */
@@ -387,8 +389,14 @@ typedef struct {
 #define ALT_TOF_MAX_MM           3000L   /* VL53L3CX long range ~3 m (tuy mat san) */
 #define ALT_TOF_MIN_COS          0.906f  /* chi dung TOF khi nghieng < ~25 deg */
 #define ALT_TOF_TIMEOUT_MS       500U    /* khong co mau TOF tot -> chuyen baro */
-#define ALT_TOF_JUMP_M           0.4f    /* nhay lon hon = doi dia hinh (ban, bac) */
-#define ALT_TOF_JUMP_CONFIRM     3U      /* so mau lien tiep de chap nhan dia hinh moi */
+/* Cong loc TOF: mau lech khoi h uoc luong qua (GATE + GROW * thoi gian tu mau tot
+ * cuoi) bi loai (gai, do nham tuong/vat khac, TOF "dung" sai trong khi drone dang ha) */
+#define ALT_TOF_GATE_M           0.15f
+#define ALT_TOF_GATE_GROW_M_S    0.5f
+/* Chap nhan muc TOF moi (doi dia hinh / estimator troi) chi khi cac mau bi loai lien
+ * tiep di chuyen DUNG theo van toc uoc luong tu accel: |doc TOF - v| < TOL */
+#define ALT_TOF_SLOPE_TOL_M_S    0.3f
+#define ALT_TOF_JUMP_CONFIRM     3U      /* so cap mau nhat quan de chap nhan muc moi */
 
 #define ALT_BARO_READY_TICKS     200U    /* ~2 s o 100 Hz cho LPF baro on dinh */
 #define ALT_BARO_OFFSET_ALPHA    0.01f   /* bam offset baro theo TOF (~1 s) */
@@ -408,6 +416,19 @@ typedef struct {
 #define ALT_SP_LEASH_M           0.5f    /* setpoint khong cach h qua 0.5 m */
 #define ALT_THRUST_MIN_RATIO     0.6f    /* * m*g (> GROUND_RETURN_THRUST_RATIO) */
 #define ALT_THRUST_MAX_RATIO     1.6f    /* * m*g */
+/* Chi BAT giu do cao khi h >= nguong nay: o FLIGHT co the cat canh bang ga tay,
+ * qua nguong thi tu giu (khong giu sat dat trong vung ground effect) */
+#define ALT_ENGAGE_MIN_H_M       0.35f
+/* Luc vao giu do cao: chuyen muot tu luc day ga tay sang luc day vong do cao */
+#define ALT_ENGAGE_BLEND_S       0.5f
+/* Luc vao giu do cao drone van dang len/xuong: dat setpoint truoc mat theo van toc
+ * (h + v * LEAD, kep +-LEAD_MAX) de ham lai thay vi vot lo roi keo nguoc */
+#define ALT_ENGAGE_LEAD_S        0.5f
+#define ALT_ENGAGE_LEAD_MAX_M    0.3f
+/* Thoat giu do cao khi dang bay (gat ve IDLE, mat uoc luong do cao): chuyen muot
+ * ve ga tay trong ALT_RELEASE_S thay vi nhay ngay (can ga 0.6 = 1.5 m*g -> vot len).
+ * Keo ga sat day (< ALT_STICK_CUT) van cat ngay. */
+#define ALT_RELEASE_S            1.0f
 
 typedef enum {
     ALT_SRC_NONE = 0U,
@@ -426,7 +447,14 @@ typedef struct {
     uint16_t tof_last_seq;
     uint32_t tof_last_ms;    /* lan cuoi mau TOF duoc chap nhan */
     uint8_t  tof_reject_count;
+    uint8_t  tof_rejected;   /* 1 = mau TOF cuoi bi loai (ngoai cong) */
+    float    tof_rej_h;      /* [m] mau TOF bi loai truoc do */
+    uint32_t tof_rej_ms;
     float    tof_height;     /* [m] mau TOF cuoi (da bu nghieng) */
+    /* Phan sua tu mau TOF duoc rai deu den mau sau (khong sua 1 cuc -> thrust
+     * khong bi giat theo nhip TOF) */
+    float    corr_err;       /* [m] sai so mau TOF cuoi */
+    float    corr_left_s;    /* [s] thoi gian sua con lai */
 
     float    baro_height;    /* [m] do cao khi ap (so voi muc nuoc bien) */
     float    baro_offset;    /* h = baro_height + baro_offset */
@@ -438,7 +466,12 @@ typedef struct {
 
 typedef struct {
     uint8_t engaged;
-    float   hover_thrust;    /* [N] luc day hover chup luc vao giu do cao */
+    float   hover_thrust;    /* [N] luc day hover = m*g (KF da hieu chinh) */
+    float   thrust_engage;   /* [N] luc day ga tay luc vao giu do cao */
+    float   blend;           /* 0..1: tron thrust_engage -> lenh vong do cao */
+    uint8_t releasing;       /* 1 = dang chuyen muot ve ga tay */
+    float   release_t;       /* [s] da chuyen duoc bao lau */
+    float   thrust_release;  /* [N] luc day luc bat dau thoat */
 } AltHold_t;
 /* ============================================================
  *                      MAIN CONTROL SYSTEM
@@ -615,6 +648,8 @@ void AltEst_Reset(AltitudeEstimator_t *e);
 void AltEst_Update(ControlSystem_t *sys);
 /* allow = 1: duoc phep giu do cao (FLIGHT, da bay, PID bat). Khi dang giu,
  * ghi de signals.thrust_sp; khi thoat tra thrust_sp ve thrust_manual. */
-void AltHold_Update(ControlSystem_t *sys, uint8_t allow);
+/* allow   : duoc phep giu do cao (FLIGHT, da bay, PID chay)
+ * airborne: dang bay o IDLE/FLIGHT voi PID chay -> thoat giu do cao thi chuyen muot */
+void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne);
 
 #endif
