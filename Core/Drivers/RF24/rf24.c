@@ -4,6 +4,7 @@
 #include "controller_scheduler.h"
 #include "controller_scheduler_tasks.h"
 #include "IMU/accel_offset.h"
+#include "PWM/PWM.h"
 #include <string.h>
 extern SPI_HandleTypeDef hspi1;
 
@@ -318,7 +319,29 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
 
         if (pkt.values[0] == (int16_t)RX_FILTER_TUNING_MAGIC)
         {
-            FilterTuning_t tuning;
+            /* Bat dau tu gia tri hien tai: PC cu (khong co marker) giu nguyen
+             * phan uoc luong goc */
+            FilterTuning_t tuning = *Controller_GetFilterTuning();
+            if ((uint16_t)pkt.values[6] == FILTER_EXT_MARKER)
+            {
+                const float deg = (float)M_PI / 180.0f;
+                const uint16_t ext_flags = (uint16_t)pkt.values[15];
+                tuning.norm_sigma_m_s2     = (float)pkt.values[7] / 1000.0f;
+                tuning.rate_sigma_rad_s    = (float)pkt.values[8] / 10.0f * deg;
+                tuning.angle_sigma_rad     = (float)pkt.values[9] / 100.0f * deg;
+                tuning.flight_thrust_ratio = (float)pkt.values[10] / 1000.0f;
+                tuning.settle_alpha        = (float)pkt.values[11] / 10000.0f;
+                tuning.settle_done_err_rad = (float)pkt.values[12] / 100.0f * deg;
+                tuning.settle_done_ticks   = (uint16_t)(((uint32_t)(uint16_t)pkt.values[13] *
+                                                         ACCEL_UPDATE_HZ) / 1000U);
+                tuning.settle_max_ticks    = (uint16_t)(((uint32_t)(uint16_t)pkt.values[14] *
+                                                         ACCEL_UPDATE_HZ) / 1000U);
+                tuning.bias_enable          = ((ext_flags & FILTER_EXT_FLAG_BIAS_ENABLE) != 0U) ? 1U : 0U;
+                tuning.bias_learn_in_flight = ((ext_flags & FILTER_EXT_FLAG_BIAS_IN_FLIGHT) != 0U) ? 1U : 0U;
+                tuning.thrust_az_comp       = ((ext_flags & FILTER_EXT_FLAG_THRUST_AZ_COMP) != 0U) ? 1U : 0U;
+                tuning.bias_ki_gain        = (float)pkt.values[16] / 1000.0f;
+                tuning.angle_deadband_rad  = (float)pkt.values[17] / 100.0f * deg;
+            }
             tuning.gyro_cutoff_hz  = (float)pkt.values[1] / FILTER_CUTOFF_RX_SCALE;
             tuning.accel_cutoff_hz = (float)pkt.values[2] / FILTER_CUTOFF_RX_SCALE;
             tuning.cf_alpha_ground = 1.0f - (float)(uint16_t)pkt.values[3] / FILTER_ALPHA_RX_SCALE;
@@ -345,6 +368,58 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             g_last_pid_code = KF_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
             return true;
+        }
+
+        if (pkt.values[0] == (int16_t)RX_TORQUE_FF_MAGIC)
+        {
+            if (!Controller_SetTorqueFF((float)pkt.values[1] / TORQUE_FF_RX_SCALE,
+                                        (float)pkt.values[2] / TORQUE_FF_RX_SCALE))
+            {
+                return false;   /* ngoai gioi han -> khong ack */
+            }
+            g_last_pid_code = TORQUE_FF_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return true;
+        }
+
+        if (pkt.values[0] == (int16_t)RX_MOTOR_MAP_MAGIC)
+        {
+            const SystemMode_t m = Scheduler_GetMode();
+            uint8_t map[MOTOR_IDX_COUNT];
+            for (uint8_t i = 0U; i < MOTOR_IDX_COUNT; i++)
+            {
+                const int16_t v = pkt.values[1U + i];
+                map[i] = (uint8_t)(((v >= 1) && (v <= 4)) ? v : 0);
+            }
+            const uint8_t ok = (uint8_t)(((m == SYSTEM_MODE_SAFETY) || (m == SYSTEM_MODE_TEST)) &&
+                                         (PWM_SetMotorMap(map) != 0U));
+            g_last_pid_code = (ok != 0U) ? MOTOR_MAP_ACK_CODE : MOTOR_CMD_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
+        if (pkt.values[0] == (int16_t)RX_MOTOR_TEST_MAGIC)
+        {
+            const float duty = (float)pkt.values[3] / 1000.0f;
+            const uint16_t duration_ms = (uint16_t)((pkt.values[4] > 0) ? pkt.values[4] : 0);
+            const uint8_t is_stop = (uint8_t)((duty <= 0.0f) || (duration_ms == 0U));
+            uint8_t ok;
+            if (is_stop != 0U)
+            {
+                PWM_MotorTest_Stop();
+                ok = 1U;
+            }
+            else
+            {
+                ok = (uint8_t)((Scheduler_GetMode() == SYSTEM_MODE_TEST) &&
+                               (pkt.values[2] >= 0) && (pkt.values[2] < (int16_t)MOTOR_IDX_COUNT) &&
+                               (PWM_MotorTest_Start((MotorTestTarget_t)pkt.values[1],
+                                                    (uint8_t)pkt.values[2], duty,
+                                                    duration_ms, HAL_GetTick()) != 0U));
+            }
+            g_last_pid_code = (ok != 0U) ? MOTOR_TEST_ACK_CODE : MOTOR_CMD_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
         }
 
         if (pkt.values[0] != (int16_t)RX_RESET_SENSORS_MAGIC)
@@ -514,73 +589,182 @@ static bool pidAssemblerPush(const uint8_t *payload, uint8_t len, uint8_t *out_b
     return false;
 }
 
-static void buildTestFrame(TelemetryFrame96_t *frame, uint16_t seq)
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
 {
-    memset(frame, 0, sizeof(*frame));
-    const ControlSystem_t *sys = g_rf24_sys;
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static uint32_t clamp_u32(uint32_t v, uint32_t hi)
+{
+    return (v > hi) ? hi : v;
+}
+
+static uint16_t build_status_flags(const ControlSystem_t *sys)
+{
+    return (uint16_t)((AccelOffset_IsValid() ? TELEM_STATUS_ACCEL_OFFSET_VALID : 0U) |
+                      (Scheduler_IsOnGround() ? TELEM_STATUS_ON_GROUND : 0U) |
+                      (Scheduler_FlightTuningReceived() ? TELEM_STATUS_FLIGHT_TUNING_SET : 0U) |
+                      (Controller_FilterTuningReceived() ? TELEM_STATUS_FILTER_TUNING_SET : 0U) |
+                      (Controller_KFReceived() ? TELEM_STATUS_KF_SET : 0U) |
+                      (Controller_GetFilterTuning()->accel_in_flight
+                           ? TELEM_STATUS_ACCEL_IN_FLIGHT : 0U) |
+                      ((sys && (sys->reset_calib.angle_active || sys->reset_calib.rate_active))
+                           ? TELEM_STATUS_CALIBRATING : 0U) |
+                      (Scheduler_IsVbatLow() ? TELEM_STATUS_VBAT_LOW : 0U) |
+                      Scheduler_ResetStatusBits());
+}
+
+static void build_state(Packet1_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_STATE;
+    p->sequence = seq;
+    p->status_flags = build_status_flags(sys);
+    p->ack_code = (uint8_t)(g_last_pid_code & 0x0Fu);
+    p->ack_seq16 = g_last_pid_seq16;
+    p->mode = (uint8_t)Scheduler_GetMode();
+    if (sys == NULL)
+        return;
+
+    {
+        const float mv = sys->sensor.battery * 1000.0f + 0.5f;
+        p->battery_mv = (uint16_t)((mv > 65535.0f) ? 65535.0f : ((mv < 0.0f) ? 0.0f : mv));
+    }
+    p->euler_x = f32_to_i16(sys->state.euler.x, TELEM_SCALE);
+    p->euler_y = f32_to_i16(sys->state.euler.y, TELEM_SCALE);
+    p->euler_z = f32_to_i16(sys->state.euler.z, TELEM_SCALE);
+    p->omega_x = f32_to_i16(sys->state.omega_body.x, TELEM_SCALE);
+    p->omega_y = f32_to_i16(sys->state.omega_body.y, TELEM_SCALE);
+    p->omega_z = f32_to_i16(sys->state.omega_body.z, TELEM_SCALE);
+    p->accel_body_x = f32_to_i16(sys->state.accel_body.x, TELEM_SCALE);
+    p->accel_body_y = f32_to_i16(sys->state.accel_body.y, TELEM_SCALE);
+    p->accel_body_z = f32_to_i16(sys->state.accel_body.z, TELEM_SCALE);
+}
+
+static void build_control(Packet2_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_CONTROL;
+    p->sequence = seq;
+    p->tof_sample_sequence = tof_sample_sequence;
+    if (sys == NULL)
+        return;
+
+    p->thrust_sp = f32_to_i16(sys->signals.thrust_sp, TELEM_THRUST_SCALE);
+    p->angle_sp_roll = f32_to_i16(sys->signals.angle_sp.roll, TELEM_SCALE);
+    p->angle_sp_pitch = f32_to_i16(sys->signals.angle_sp.pitch, TELEM_SCALE);
+    p->rate_sp_p = f32_to_i16(sys->signals.rate_sp.p, TELEM_SCALE);
+    p->rate_sp_q = f32_to_i16(sys->signals.rate_sp.q, TELEM_SCALE);
+    p->rate_sp_r = f32_to_i16(sys->signals.rate_sp.r, TELEM_SCALE);
+    p->tau_x = f32_to_i16(sys->signals.torque_pid.tau_x, TELEM_SCALE);
+    p->tau_y = f32_to_i16(sys->signals.torque_pid.tau_y, TELEM_SCALE);
+    p->tau_z = f32_to_i16(sys->signals.torque_pid.tau_z, TELEM_SCALE);
+    p->distance = (int16_t)sys->sensor.distance;
+    p->baro_alt = sys->state.baro_altitude;
+}
+
+static void build_gps(Packet3_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_GPS;
+    p->sequence = seq;
+    if (sys == NULL)
+        return;
+
+    const GPS_Data_t *g = &sys->sensor.gps;
+    p->lat_e7 = g->lat_e7;
+    p->lon_e7 = g->lon_e7;
+    p->hmsl_mm = g->hmsl_mm;
+    /* mm/s -> cm/s, +-327 m/s */
+    p->vel_n_cm_s = (int16_t)clamp_i32(g->vel_n_mm_s / 10, -32768, 32767);
+    p->vel_e_cm_s = (int16_t)clamp_i32(g->vel_e_mm_s / 10, -32768, 32767);
+    p->vel_d_cm_s = (int16_t)clamp_i32(g->vel_d_mm_s / 10, -32768, 32767);
+    p->h_acc_cm = (uint16_t)clamp_u32(g->h_acc_mm / 10U, 65535U);
+    p->v_acc_cm = (uint16_t)clamp_u32(g->v_acc_mm / 10U, 65535U);
+    p->s_acc_cm_s = (uint8_t)clamp_u32(g->s_acc_mm_s / 10U, 255U);
+    p->pdop_x100 = g->pdop_x100;
+    p->num_sv = g->num_sv;
+    p->fix = (uint8_t)((g->fix_type & TELEM_GPS_FIX_TYPE_MASK) |
+                       (g->fix_ok ? TELEM_GPS_FIX_OK : 0U) |
+                       (g->llh_valid ? TELEM_GPS_LLH_VALID : 0U));
+    p->update_count = (uint8_t)(g->update_count & 0xFFU);
+}
+
+static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_DEBUG;
+    p->sequence = seq;
+    if (sys == NULL)
+        return;
+
+    p->mag_x = f32_to_i16(sys->state.mag.x, TELEM_MAG_SCALE);
+    p->mag_y = f32_to_i16(sys->state.mag.y, TELEM_MAG_SCALE);
+    p->mag_z = f32_to_i16(sys->state.mag.z, TELEM_MAG_SCALE);
+    p->cf_bias_phi = f32_to_i16(sys->estimator.phi.bias, TELEM_CF_BIAS_SCALE);
+    p->cf_bias_theta = f32_to_i16(sys->estimator.theta.bias, TELEM_CF_BIAS_SCALE);
+    p->cf_weight_phi = f32_to_u8_weight(sys->estimator.phi.accel_weight);
+    p->cf_weight_theta = f32_to_u8_weight(sys->estimator.theta.accel_weight);
+}
+
+static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
     const float rad2deg = 180.0f / (float)M_PI;
 
-    frame->p1.id = 1;
-    frame->p1.sequence = seq;
-    frame->p1.u_esc_fl = f32_to_i16(sys ? sys->signals.u_esc.fl : 0.0f, TELEM_SCALE);
-    frame->p1.u_esc_fr = f32_to_i16(sys ? sys->signals.u_esc.fr : 0.0f, TELEM_SCALE);
-    frame->p1.u_esc_bl = f32_to_i16(sys ? sys->signals.u_esc.bl : 0.0f, TELEM_SCALE);
-    frame->p1.u_esc_br = f32_to_i16(sys ? sys->signals.u_esc.br : 0.0f, TELEM_SCALE);
-    frame->p1.omega_body_x = sys ? sys->state.omega_body.x : 0.0f;
-    frame->p1.omega_body_y = sys ? sys->state.omega_body.y : 0.0f;
-    frame->p1.omega_body_z = sys ? sys->state.omega_body.z : 0.0f;
-    frame->p1.status_flags = (uint16_t)((AccelOffset_IsValid() ? TELEM_STATUS_ACCEL_OFFSET_VALID : 0U) |
-                                        (Scheduler_IsOnGround() ? TELEM_STATUS_ON_GROUND : 0U) |
-                                        (Scheduler_FlightTuningReceived() ? TELEM_STATUS_FLIGHT_TUNING_SET : 0U) |
-                                        (Controller_FilterTuningReceived() ? TELEM_STATUS_FILTER_TUNING_SET : 0U) |
-                                        (Controller_KFReceived() ? TELEM_STATUS_KF_SET : 0U) |
-                                        (Controller_GetFilterTuning()->accel_in_flight
-                                             ? TELEM_STATUS_ACCEL_IN_FLIGHT : 0U) |
-                                        ((sys && (sys->reset_calib.angle_active || sys->reset_calib.rate_active))
-                                             ? TELEM_STATUS_CALIBRATING : 0U) |
-                                        Scheduler_ResetStatusBits());
-    frame->p1.battery = sys ? sys->sensor.battery : 0.0f;
-    frame->p1.cf_weight_phi = f32_to_u8_weight(sys ? sys->estimator.phi.accel_weight : 0.0f);
-    frame->p1.cf_weight_theta = f32_to_u8_weight(sys ? sys->estimator.theta.accel_weight : 0.0f);
-    frame->p1.reserved = (uint8_t)(0xA0u | (g_last_pid_code & 0x0Fu));
-
-    frame->p2.id = 2;
-    frame->p2.sequence = seq;
-    frame->p2.angle_sp_roll = f32_to_i16(sys ? sys->signals.angle_sp.roll : 0.0f, TELEM_SCALE);
-    frame->p2.angle_sp_pitch = f32_to_i16(sys ? sys->signals.angle_sp.pitch : 0.0f, TELEM_SCALE);
-    frame->p2.distance = (int16_t)(sys ? sys->sensor.distance : 0);
-    frame->p2.euler_x = f32_to_i16(sys ? sys->state.euler.x : 0.0f, TELEM_SCALE);
-    frame->p2.euler_y = f32_to_i16(sys ? sys->state.euler.y : 0.0f, TELEM_SCALE);
-    frame->p2.euler_z = f32_to_i16(sys ? sys->state.euler.z : 0.0f, TELEM_SCALE);
-    frame->p2.accel_body_x = f32_to_i16(sys ? sys->state.accel_body.x : 0.0f, TELEM_SCALE);
-    frame->p2.accel_body_y = f32_to_i16(sys ? sys->state.accel_body.y : 0.0f, TELEM_SCALE);
-    frame->p2.accel_body_z = f32_to_i16(sys ? sys->state.accel_body.z : 0.0f, TELEM_SCALE);
-    frame->p2.tof_sample_sequence = tof_sample_sequence;
-    frame->p2.thrust_sp = sys ? sys->signals.thrust_sp : 0.0f;
-    frame->p2.baro_pressure = sys ? sys->state.baro_altitude : 0.0f;
-    frame->p2.reserved = (uint8_t)(g_last_pid_seq16 & 0xFFu);
-
-    frame->p3.id = 3;
-    frame->p3.sequence = seq;
-    frame->p3.sp_p = f32_to_i16(sys ? sys->signals.rate_sp.p : 0.0f, TELEM_SCALE);
-    frame->p3.sp_q = f32_to_i16(sys ? sys->signals.rate_sp.q : 0.0f, TELEM_SCALE);
-    frame->p3.sp_r = f32_to_i16(sys ? sys->signals.rate_sp.r : 0.0f, TELEM_SCALE);
-    frame->p3.tau_x = f32_to_i16(sys ? sys->signals.torque_pid.tau_x : 0.0f, TELEM_SCALE);
-    frame->p3.tau_y = f32_to_i16(sys ? sys->signals.torque_pid.tau_y : 0.0f, TELEM_SCALE);
-    frame->p3.tau_z = f32_to_i16(sys ? sys->signals.torque_pid.tau_z : 0.0f, TELEM_SCALE);
-    /* euler_offset (= -trim) gui theo deg * TELEM_SCALE (0.001 deg) */
-    frame->p3.euler_offset_x = f32_to_i16(sys ? sys->state.euler_offset.x * rad2deg : 0.0f, TELEM_SCALE);
-    frame->p3.euler_offset_y = f32_to_i16(sys ? sys->state.euler_offset.y * rad2deg : 0.0f, TELEM_SCALE);
-    frame->p3.mag_x = f32_to_i16(sys ? sys->state.mag.x : 0.0f, TELEM_MAG_SCALE);
-    frame->p3.mag_y = f32_to_i16(sys ? sys->state.mag.y : 0.0f, TELEM_MAG_SCALE);
-    frame->p3.mag_z = f32_to_i16(sys ? sys->state.mag.z : 0.0f, TELEM_MAG_SCALE);
-    frame->p3.cf_bias_phi = f32_to_i16(sys ? sys->estimator.phi.bias : 0.0f, TELEM_CF_BIAS_SCALE);
-    frame->p3.cf_bias_theta = f32_to_i16(sys ? sys->estimator.theta.bias : 0.0f, TELEM_CF_BIAS_SCALE);
+    p->id = TELEM_ID_CONFIG;
+    p->sequence = seq;
+    if (sys != NULL)
+    {
+        /* euler_offset (= -trim) gui theo deg * TELEM_SCALE (0.001 deg) */
+        p->euler_offset_x = f32_to_i16(sys->state.euler_offset.x * rad2deg, TELEM_SCALE);
+        p->euler_offset_y = f32_to_i16(sys->state.euler_offset.y * rad2deg, TELEM_SCALE);
+    }
     {
         const float kf_raw = Controller_GetKF() * TELEM_KF_SCALE + 0.5f;
-        frame->p3.kf = (uint16_t)((kf_raw > 65535.0f) ? 65535.0f : ((kf_raw < 0.0f) ? 0.0f : kf_raw));
+        p->kf = (uint16_t)((kf_raw > 65535.0f) ? 65535.0f : ((kf_raw < 0.0f) ? 0.0f : kf_raw));
     }
-    frame->p3.reserved = (uint8_t)((g_last_pid_seq16 >> 8) & 0xFFu);
+    PWM_GetMotorMap(p->motor_map);
+    p->motor_test = PWM_MotorTest_Status();
+    p->motor_test_duty = PWM_MotorTest_DutyX1000();
+}
+
+static int32_t m_to_cm_i32(float m)
+{
+    const float cm = m * 100.0f;
+    if (cm > 2.0e9f)  return 2000000000L;
+    if (cm < -2.0e9f) return -2000000000L;
+    return (int32_t)cm;
+}
+
+static void build_nav(Packet6_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_NAV;
+    p->sequence = seq;
+    if (sys == NULL)
+        return;
+
+    const GpsNav_t *n = &sys->gps_nav;
+    p->flags = (uint8_t)((n->gps_ok ? TELEM_NAV_GPS_OK : 0U) |
+                         (n->home_set ? TELEM_NAV_HOME_SET : 0U));
+    p->fail_reasons = n->fail_reasons;
+    p->pos_n_cm = m_to_cm_i32(n->pos_n);
+    p->pos_e_cm = m_to_cm_i32(n->pos_e);
+    p->pos_d_cm = m_to_cm_i32(n->pos_d);
+}
+
+static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
+{
+    const ControlSystem_t *sys = g_rf24_sys;
+
+    memset(frame, 0, sizeof(*frame));
+    build_state(&frame->p1, sys, seq);
+    build_control(&frame->p2, sys, seq);
+
+    /* slot 3 xoay vong (seq & 7): le -> NAV, 0/4 -> GPS, 2 -> DEBUG, 6 -> CONFIG */
+    switch (seq & 0x07U)
+    {
+    case 0U:
+    case 4U:  build_gps(&frame->slot.gps, sys, seq);       break;
+    case 2U:  build_debug(&frame->slot.debug, sys, seq);   break;
+    case 6U:  build_config(&frame->slot.config, sys, seq); break;
+    default:  build_nav(&frame->slot.nav, sys, seq);       break;
+    }
 }
 
 void NRF24_Send(void)
@@ -607,7 +791,7 @@ void NRF24_Send(void)
     }
 
     TelemetryFrame96_t frame;
-    buildTestFrame(&frame, sequence++);
+    buildTelemetryFrame(&frame, sequence++);
     uint8_t *msg = (uint8_t *)&frame;
 
     RF24_CE_LOW();

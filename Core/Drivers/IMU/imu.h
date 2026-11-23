@@ -245,9 +245,35 @@ void Read_Magnetic(IMU_Data_t *imu_data);
 /* Blocking read + apply mag calibration immediately */
 void Read_Magnetic_Blocking(IMU_Data_t *imu_data);
 void Calib_Accel(IMU_Data_t *imu);
-HAL_StatusTypeDef IMU_ReadScheduled(IMU_Data_t *imu_data, uint8_t read_accel, uint8_t read_mag);
+/* Phat lenh doc gyro [+ accel] [+ mag] bang DMA. Goi tu ngat TIM6 (800 Hz).
+ * Bus ban -> hoan lai, tu doc khi DMA dang chay xong. Ket qua vao hang doi. */
+HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag);
+/* Lay 1 mau tu hang doi vao dst (gyro luon; accel neu mode >= 1; mag neu mode == 2).
+ * Tra ve 1 neu co mau. Goi o main loop. */
+uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode);
+
+/* Thong ke hang doi mau gyro (Live Expressions: imu_queue_stats) */
+typedef struct {
+    uint32_t pushed;        /* mau da doc xong, dua vao hang doi */
+    uint32_t popped;        /* mau main loop da xu ly */
+    uint32_t max_depth;     /* so mau cho nhieu nhat cung luc */
+    uint32_t overflow;      /* hang doi day -> bo mau (main bi chan > 20 ms) */
+    uint32_t deferred;      /* lenh doc bi hoan vi bus ban (van doc, khong mat) */
+    uint32_t dropped;       /* lenh doc bi hoan chong len nhau -> mat 1 mau */
+    uint32_t start_errors;  /* HAL tu choi bat dau DMA */
+    uint32_t i2c_errors;    /* loi I2C trong luc DMA */
+    uint32_t bus_recoveries;/* so lan IMU_BusRecover (DMA I2C ket) */
+} IMU_QueueStats_t;
+extern IMU_QueueStats_t imu_queue_stats;
 void bmp388_init(void);
 void Read_Barometer(Baro_Data_t *baro);
 void IMU_Init(void);
 HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data);
+/* ms tu luc mau gyro cuoi vao hang doi (phat hien DMA I2C ket) */
+uint32_t IMU_MsSinceLastSample(void);
+/* Dat lai moc (sau khi bat TIM6 / reset sensor) de watchdog khong bao nham */
+void IMU_TouchSampleTimer(void);
+/* Khoi phuc nhanh bus I2C3 (khong cau hinh lai cam bien). HAL_ERROR = cam bien
+ * mat cau hinh (accel/gyro khong con normal) -> can RESET ALL */
+HAL_StatusTypeDef IMU_BusRecover(void);
 #endif /* DRIVERS_SENSOR_IMU_H_ */

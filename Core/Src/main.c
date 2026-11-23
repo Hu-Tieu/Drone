@@ -29,7 +29,6 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "stdio.h"
 #include "string.h"
 #include "controller_scheduler.h"
 #include "controller_scheduler_tasks.h"
@@ -42,11 +41,13 @@
 #include "TOF/custom_ranging_sensor.h"
 #include "Battery/battery.h"
 #include "Receiver/receiver.h"
+#include "GPS/gps.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 /* USER CODE END PTD */
+
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
@@ -67,12 +68,60 @@
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-int _write(int file, char *ptr, int len);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 ControlSystem_t sys = {0} ;
+
+/* ---------------- An toan: IWDG + dung motor khi loi ----------------
+ * IWDG (LSI ~32 kHz, /64, reload 500) ~1 s: main loop treo (vong lap vo han,
+ * ngat chiem het CPU) -> MCU reset -> PWM ve 0 (chan reset), boot o SAFETY,
+ * PC thay ly do boot = watchdog. HAL_Delay (ben duoi) tu nap IWDG nen cac
+ * doan init/reset co delay dai khong bi reset nham. */
+#define SAFETY_IWDG_PRESCALER   4U      /* PR = 4 -> /64 */
+#define SAFETY_IWDG_RELOAD      499U    /* 32 kHz / 64 * 500 = ~1.0 s */
+
+void Safety_StopMotorsRaw(void)
+{
+  TIM2->CCR1 = CCR_MIN;
+  TIM2->CCR2 = CCR_MIN;
+  TIM2->CCR3 = CCR_MIN;
+  TIM2->CCR4 = CCR_MIN;
+}
+
+void Safety_KickWatchdog(void)
+{
+  IWDG->KR = 0xAAAAU;
+}
+
+static void Safety_StartWatchdog(void)
+{
+  /* Dung IWDG khi dung debugger (breakpoint) */
+  DBGMCU->APB1FZ |= DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+  IWDG->KR = 0xCCCCU;                 /* bat IWDG (tu bat LSI) */
+  IWDG->KR = 0x5555U;                 /* mo khoa PR/RLR */
+  IWDG->PR = SAFETY_IWDG_PRESCALER;
+  IWDG->RLR = SAFETY_IWDG_RELOAD;
+  const uint32_t start = HAL_GetTick();
+  while ((IWDG->SR != 0U) && ((HAL_GetTick() - start) < 50U))
+  {
+  }
+  IWDG->KR = 0xAAAAU;
+}
+
+/* Ghi de HAL_Delay (weak): nap IWDG trong luc cho */
+void HAL_Delay(uint32_t Delay)
+{
+  const uint32_t tickstart = HAL_GetTick();
+  uint32_t wait = Delay;
+  if (wait < HAL_MAX_DELAY)
+    wait += (uint32_t)(uwTickFreq);
+  while ((HAL_GetTick() - tickstart) < wait)
+  {
+    Safety_KickWatchdog();
+  }
+}
 
 static float retained_pid_rate[3][3];
 static float retained_pid_angle[3][3];
@@ -83,7 +132,6 @@ static void reset_sensor_and_control_state(void)
 {
   HAL_StatusTypeDef imu_status;
   HAL_StatusTypeDef adc_status;
-  int32_t tof_status = BSP_ERROR_NONE;
 
   PID_t *retained_rate_pids[3] = { &sys.rate_ctrl.p, &sys.rate_ctrl.q, &sys.rate_ctrl.r };
   PID_t *retained_angle_pids[3] = { &sys.angle_ctrl.roll, &sys.angle_ctrl.pitch, &sys.angle_ctrl.yaw };
@@ -114,7 +162,6 @@ static void reset_sensor_and_control_state(void)
 
   if (HAL_TIM_Base_Stop_IT(&htim6) != HAL_OK)
   {
-    printf("[RESET] Failed to stop scheduler timer\r\n");
     return;
   }
   memset(&sys, 0, sizeof(sys));
@@ -126,7 +173,6 @@ static void reset_sensor_and_control_state(void)
   imu_status = IMU_Reinitialize(&sys.sensor.imu);
   adc_status = ADC_Reinitialize();
 
-  rpm_last_capture = HAL_GetTick();
   if (imu_status == HAL_OK)
   {
     Controller_Init(&sys);
@@ -161,21 +207,12 @@ static void reset_sensor_and_control_state(void)
    * chay lai ngay (khong thi chan IRQ ket LOW, mat telemetry). */
   NRF24_ResetLink();
 
-  if (imu_status != HAL_OK)
-    printf("[RESET] IMU reinitialization failed: %d\r\n", (int)imu_status);
-  if (adc_status != HAL_OK)
-    printf("[RESET] ADC reinitialization failed: %d\r\n", (int)adc_status);
-  if (tof_status != BSP_ERROR_NONE)
-    printf("[RESET] ToF reinitialization failed: %ld\r\n", (long)tof_status);
-
   __disable_irq();
   g_flag.system &= (FLAG_VL53CX_IRQ);
   __enable_irq();
 
-  if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
-  {
-    printf("[RESET] Failed to restart scheduler timer\r\n");
-  }
+  (void)HAL_TIM_Base_Start_IT(&htim6);
+  IMU_TouchSampleTimer();   /* TIM6 vua chay lai: watchdog IMU tinh tu day */
 }
 /* USER CODE END 0 */
 
@@ -215,16 +252,14 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   MX_DMA_Init();
   MX_ADC1_Init();
   MX_TIM2_Init();
-  MX_TIM5_Init();
   MX_I2C3_Init();
   MX_SPI1_Init();
   MX_TIM6_Init();
   MX_TIM8_Init();
-  MX_USART2_UART_Init();
   MX_FMPI2C1_Init();
   MX_UART5_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  /* receiver and rpm_last_capture are now module-level globals */
   PWM_Init();   /* Xuat 1000us cho ESC ngay lap tuc, truoc khi calib IMU (mat thoi gian) */
   IMU_Init();
   Calib_Accel(&sys.sensor.imu);
@@ -235,9 +270,18 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   Receiver_Init(&g_receiver, &huart5);
   ADC_Init();
   NRF24_Init();
+  GPS_Init(&huart1);
   NRF24_BindControlSystem(&sys);
   Controller_Init(&sys);
+  /* Lenh doc gyro phat trong ngat TIM6; HAL_I2C_Mem_Read_DMA cho co dia chi
+   * theo HAL_GetTick -> SysTick phai chen ngang duoc TIM6, neu khong bus I2C3
+   * ket se treo MCU trong ngat. Chi ha TIM6 xuong prio 1, ngat khac giu prio 0.
+   * (Nen dat giong vay trong CubeMX: NVIC Priority Group 4 bits, TIM6 = 1.) */
+  HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
+  HAL_NVIC_SetPriority(TIM6_DAC_IRQn, 1, 0);
   HAL_TIM_Base_Start_IT(&htim6);   // 0.625ms system tick
+  IMU_TouchSampleTimer();
+  Safety_StartWatchdog();          /* sau init (GPS/ToF/calib co the lau) */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -246,6 +290,12 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
   while (1) {
     static uint32_t pending_flags = 0U;
+    Safety_KickWatchdog();
+    {
+      /* Mau gyro ngung (DMA I2C ket) -> khoi phuc bus / tat motor */
+      SchedulerContext_t wd_ctx = { .sys = &sys };
+      Scheduler_ImuWatchdog(&wd_ctx);
+    }
     __disable_irq();
     pending_flags |= g_flag.system;
     g_flag.system &= ~pending_flags;
@@ -326,101 +376,6 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-/* Non-blocking UART2 logger: printf enqueues bytes, DMA sends in background. */
-#define UART2_LOG_TX_BUFFER_SIZE 4096U
-
-static uint8_t uart2_log_tx_buf[UART2_LOG_TX_BUFFER_SIZE];
-static volatile uint16_t uart2_log_tx_head = 0U;
-static volatile uint16_t uart2_log_tx_tail = 0U;
-static volatile uint16_t uart2_log_dma_len = 0U;
-static volatile uint8_t uart2_log_dma_busy = 0U;
-
-static void UART2_LogKickDma(void)
-{
-  uint16_t tail;
-  uint16_t head;
-  uint16_t len;
-
-  __disable_irq();
-  if (uart2_log_dma_busy != 0U)
-  {
-    __enable_irq();
-    return;
-  }
-
-  tail = uart2_log_tx_tail;
-  head = uart2_log_tx_head;
-  if (head == tail)
-  {
-    __enable_irq();
-    return;
-  }
-
-  if (head > tail)
-  {
-    len = (uint16_t)(head - tail);
-  }
-  else
-  {
-    len = (uint16_t)(UART2_LOG_TX_BUFFER_SIZE - tail);
-  }
-
-  uart2_log_dma_len = len;
-  uart2_log_dma_busy = 1U;
-  __enable_irq();
-
-  if (HAL_UART_Transmit_DMA(&huart2, &uart2_log_tx_buf[tail], len) != HAL_OK)
-  {
-    __disable_irq();
-    uart2_log_dma_busy = 0U;
-    uart2_log_dma_len = 0U;
-    __enable_irq();
-  }
-}
-
-void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
-{
-  if (huart->Instance == USART2)
-  {
-    __disable_irq();
-    uart2_log_tx_tail = (uint16_t)((uart2_log_tx_tail + uart2_log_dma_len) % UART2_LOG_TX_BUFFER_SIZE);
-    uart2_log_dma_len = 0U;
-    uart2_log_dma_busy = 0U;
-    __enable_irq();
-
-    UART2_LogKickDma();
-  }
-}
-
-int _write(int file, char *ptr, int len)
-{
-  int written = 0;
-  (void)file;
-
-  if ((ptr == NULL) || (len <= 0))
-  {
-    return 0;
-  }
-
-  __disable_irq();
-  while (written < len)
-  {
-    uint16_t next = (uint16_t)((uart2_log_tx_head + 1U) % UART2_LOG_TX_BUFFER_SIZE);
-    if (next == uart2_log_tx_tail)
-    {
-      break;
-    }
-
-    uart2_log_tx_buf[uart2_log_tx_head] = (uint8_t)ptr[written];
-    uart2_log_tx_head = next;
-    written++;
-  }
-  __enable_irq();
-
-  UART2_LogKickDma();
-
-  return written;
-}
 
 /* USER CODE END 4 */
 
@@ -433,8 +388,10 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  Safety_StopMotorsRaw();   /* PWM van chay khi CPU dung o day -> tat motor */
   while (1)
   {
+    /* Khong nap IWDG -> MCU tu reset sau ~1 s (neu IWDG da chay) */
   }
   /* USER CODE END Error_Handler_Debug */
 }

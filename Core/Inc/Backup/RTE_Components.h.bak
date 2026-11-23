@@ -24,6 +24,5 @@
 /* Defines ------------------------------------------------------------------*/
 /* STMicroelectronics.X-CUBE-TOF1.3.4.3 */
 #define VL53L3CX
-#define BSP_RANGING_SENSOR
 
 #endif /* __RTE_COMPONENTS_H__ */

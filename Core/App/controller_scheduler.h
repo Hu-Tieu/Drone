@@ -66,8 +66,9 @@ typedef uint32_t system_flag_t;
 #define FLAG_VELOCITY_LOOP      (1U << 2)
 #define FLAG_POSITION_LOOP      (1U << 3)
 #define FLAG_LOWER_LOOP         (1U << 4)
-#define FLAG_RPM_HALF           (1U << 5)
-#define FLAG_RPM_FULL           (1U << 6)  
+/* GPS: USART1 RX DMA co byte moi (IDLE / half / full) */
+#define FLAG_GPS                (1U << 5)
+/* bit 6: unused */
 #define FLAG_RF24_IRQ           (1U << 7)
 #define FLAG_VL53CX_IRQ         (1U << 8)
 #define FLAG_VBAT_HALF_UPDATE   (1U << 9)
@@ -75,8 +76,8 @@ typedef uint32_t system_flag_t;
 #define FLAG_GYRO_UPDATE        (1U << 11)
 /* Receiver IBUS DMA complete flag */
 #define FLAG_RECEIVER_IBUS      (1U << 12)
-/* Request a new gyro DMA frame (gyro + optional accel/mag). */
-#define FLAG_GYRO_READ_REQ      (1U << 13)
+/* bit 13: khong dung nua (doc gyro phat truc tiep tu ngat TIM6) */
+
 /* Request a sensor/controller reset from the user button. */
 #define FLAG_SENSOR_RESET       (1U << 14)
 typedef struct

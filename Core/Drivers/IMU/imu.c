@@ -13,6 +13,8 @@ I2C_HandleTypeDef *hi2c3_IMU      = &hi2c3;
  * bi ket (vd reset sensor dung luc DMA dang doc) MCU treo vinh vien -> mat
  * luon telemetry RF24. 20 ms >> thoi gian goi 21 byte o 400 kHz (~0.6 ms). */
 #define IMU_I2C_TIMEOUT_MS 20U
+/* Cho co MAG_RDY / MAG_WRDY cua BMM150 (truoc la while(1) khong gioi han) */
+#define BMM150_WAIT_TIMEOUT_MS 50U
 
 static BMX160_t g_bmx160;
 static BMP388_t g_bmp388;
@@ -43,6 +45,60 @@ static uint8_t g_imu_dma_mag_buf[BMX160_MAG_LEN];
 static uint8_t g_imu_dma_frame_buf[BMX160_GYRO_LEN + BMX160_ACCEL_LEN + BMX160_MAG_LEN];
 static uint8_t g_baro_dma_buf[BMP388_LEN];
 
+/* ================= HANG DOI MAU GYRO =================
+ * Lenh doc gyro duoc phat tu ngat TIM6 (IMU_ReadScheduled), khong phu thuoc
+ * main loop. DMA xong -> giai ma vao g_gyro_scratch -> day vao hang doi.
+ * Main loop (handle_gyro_update_pipeline) lay ra va xu ly LAN LUOT tung mau,
+ * nen khi bi task khac (ToF ~2.5 ms) chan, cac mau van duoc giu lai va tinh bu,
+ * khong mat du lieu. */
+#define IMU_SAMPLE_QUEUE_LEN  16U   /* 16 mau = 20 ms o 800 Hz */
+
+typedef struct {
+    IMU_Data_t data;
+    uint8_t    mode;   /* 0 gyro, 1 gyro+accel, 2 gyro+accel+mag */
+} IMU_QueuedSample_t;
+
+static IMU_QueuedSample_t g_sample_queue[IMU_SAMPLE_QUEUE_LEN];
+static volatile uint8_t g_sample_head = 0U;   /* ghi trong ngat */
+static volatile uint8_t g_sample_tail = 0U;   /* doc o main */
+static IMU_Data_t g_gyro_scratch;             /* dich giai ma cua DMA gyro */
+
+/* Den luc doc gyro ma bus dang ban (baro / frame truoc chua xong):
+ * ghi nho, doc ngay khi DMA dang chay ket thuc. */
+static volatile uint8_t g_gyro_read_pending = 0U;
+static volatile uint8_t g_pending_accel = 0U;
+static volatile uint8_t g_pending_mag = 0U;
+
+IMU_QueueStats_t imu_queue_stats;
+
+/* HAL_GetTick() luc mau gyro cuoi duoc dua vao hang doi (ghi trong ngat DMA).
+ * Main loop dung de phat hien DMA I2C bi ket (IMU_MsSinceLastSample). */
+static volatile uint32_t g_last_sample_ms = 0U;
+
+static void imu_service_pending_read(void);
+
+/* Gianh bus I2C3 cho 1 giao dich DMA. Nguyen tu (khoa ngat vai chu ky): TIM6
+ * (doc gyro, prio 1) co the bi ngat I2C/DMA (prio 0) chen ngang, main loop
+ * (doc baro) co the bi TIM6 chen ngang. Lenh HAL dai (~100 us cho pha dia chi,
+ * cho co bang HAL_GetTick) goi SAU khi da mo ngat lai. */
+static uint8_t imu_claim_bus(IMU_DMA_Request_t req, uint8_t respect_pending)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint8_t ok = 0U;
+
+    __disable_irq();
+    if ((g_imu_dma_req == IMU_DMA_REQ_NONE) &&
+        ((respect_pending == 0U) || (g_gyro_read_pending == 0U)) &&
+        (HAL_I2C_GetState(hi2c3_IMU) == HAL_I2C_STATE_READY) &&
+        (__HAL_I2C_GET_FLAG(hi2c3_IMU, I2C_FLAG_BUSY) == RESET))
+    {
+        g_imu_dma_req = req;
+        ok = 1U;
+    }
+    __set_PRIMASK(primask);
+    return ok;
+}
+
 static HAL_StatusTypeDef imu_start_read_dma(IMU_DMA_Request_t req,
                                             uint8_t reg,
                                             uint8_t *buf,
@@ -51,17 +107,11 @@ static HAL_StatusTypeDef imu_start_read_dma(IMU_DMA_Request_t req,
 {
     HAL_StatusTypeDef st;
 
-    if ((target == NULL) || (g_imu_dma_req != IMU_DMA_REQ_NONE))
+    if ((target == NULL) || (imu_claim_bus(req, 0U) == 0U))
     {
         return HAL_BUSY;
     }
 
-    if (HAL_I2C_GetState(hi2c3_IMU) != HAL_I2C_STATE_READY)
-    {
-        return HAL_BUSY;
-    }
-
-    g_imu_dma_req = req;
     g_imu_dma_target = target;
 
     st = HAL_I2C_Mem_Read_DMA(hi2c3_IMU,
@@ -72,8 +122,8 @@ static HAL_StatusTypeDef imu_start_read_dma(IMU_DMA_Request_t req,
                               len);
     if (st != HAL_OK)
     {
-        g_imu_dma_req = IMU_DMA_REQ_NONE;
         g_imu_dma_target = NULL;
+        g_imu_dma_req = IMU_DMA_REQ_NONE;
     }
 
     return st;
@@ -83,17 +133,12 @@ static HAL_StatusTypeDef baro_start_read_dma(Baro_Data_t *target)
 {
     HAL_StatusTypeDef st;
 
-    if ((target == NULL) || (g_imu_dma_req != IMU_DMA_REQ_NONE))
+    /* Nhuong gyro: dang co lenh doc gyro bi hoan thi khong chiem bus */
+    if ((target == NULL) || (imu_claim_bus(IMU_DMA_REQ_BARO, 1U) == 0U))
     {
         return HAL_BUSY;
     }
 
-    if (HAL_I2C_GetState(hi2c3_IMU) != HAL_I2C_STATE_READY)
-    {
-        return HAL_BUSY;
-    }
-
-    g_imu_dma_req = IMU_DMA_REQ_BARO;
     g_baro_dma_target = target;
 
     st = HAL_I2C_Mem_Read_DMA(hi2c3_IMU,
@@ -104,8 +149,8 @@ static HAL_StatusTypeDef baro_start_read_dma(Baro_Data_t *target)
                               BMP388_LEN);
     if (st != HAL_OK)
     {
-        g_imu_dma_req = IMU_DMA_REQ_NONE;
         g_baro_dma_target = NULL;
+        g_imu_dma_req = IMU_DMA_REQ_NONE;
     }
 
     return st;
@@ -220,7 +265,9 @@ static void bmm150_read(uint8_t reg, uint8_t *buf, uint8_t len) {
     BMX160_REG_MAGN_IF_1,
     I2C_MEMADD_SIZE_8BIT, &reg, 1, IMU_I2C_TIMEOUT_MS);
 
-    while (1)
+    /* Truoc la while(1): bus/cam bien hong -> treo MCU vinh vien luc reset */
+    const uint32_t wait_start = HAL_GetTick();
+    while ((HAL_GetTick() - wait_start) < BMM150_WAIT_TIMEOUT_MS)
     {
         uint8_t status = bmx160_read_pmu();
         if ((status & 0x04) == 0x04) { // bit 1: MAG_RDY
@@ -240,7 +287,8 @@ static void bmm150_write(uint8_t reg, uint8_t data) {
     HAL_I2C_Mem_Write(hi2c3_IMU, BMX160_ADDRESS, BMX160_REG_MAGN_IF_2,
             I2C_MEMADD_SIZE_8BIT, &reg, 1, IMU_I2C_TIMEOUT_MS);
 
-    while (1)
+    const uint32_t wait_start = HAL_GetTick();
+    while ((HAL_GetTick() - wait_start) < BMM150_WAIT_TIMEOUT_MS)
     {
         uint8_t status = bmx160_read_pmu();
         if ((status & 0x04) == 0x04) { // bit 1: MAG_WRDY
@@ -626,6 +674,62 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
 void IMU_Init(void) {
     bmx160_init();
     bmp388_init();
+    g_last_sample_ms = HAL_GetTick();
+}
+
+uint32_t IMU_MsSinceLastSample(void)
+{
+    return HAL_GetTick() - g_last_sample_ms;
+}
+
+void IMU_TouchSampleTimer(void)
+{
+    g_last_sample_ms = HAL_GetTick();
+}
+
+/* Khoi phuc nhanh khi DMA I2C3 ket (SCL/SDA bi cam bien giu sau va dap, sut ap):
+ * I2C F4 khong co timeout phan cung -> khong co callback xong / loi nao, co
+ * g_imu_dma_req ket mai, TIM6 chi hoan lenh doc -> khong mau gyro -> rate loop,
+ * ESC, telemetry deu dung (PWM giu gia tri cuoi). Goi tu main loop.
+ * Khong cau hinh lai cam bien (lau, can dung yen). HAL_OK = bus song lai va
+ * accel + gyro van o che do normal; HAL_ERROR = cam bien da mat cau hinh (vd
+ * reset do sut ap) -> can RESET ALL. Chan ~25 ms (9 xung SCL dung HAL_Delay). */
+HAL_StatusTypeDef IMU_BusRecover(void)
+{
+    uint8_t pmu = 0U;
+    HAL_StatusTypeDef st;
+
+    HAL_NVIC_DisableIRQ(TIM6_DAC_IRQn);   /* TIM6 khong phat lenh doc giua chung */
+
+    if ((hi2c3_IMU->hdmarx != NULL) &&
+        (HAL_DMA_GetState(hi2c3_IMU->hdmarx) != HAL_DMA_STATE_READY))
+    {
+        (void)HAL_DMA_Abort(hi2c3_IMU->hdmarx);
+    }
+    (void)HAL_I2C_DeInit(hi2c3_IMU);
+    I2C_BusRecovery();
+    (void)HAL_I2C_Init(hi2c3_IMU);
+
+    __disable_irq();
+    g_imu_dma_req = IMU_DMA_REQ_NONE;
+    g_imu_dma_target = NULL;
+    g_baro_dma_target = NULL;
+    g_gyro_frame_target = NULL;
+    g_gyro_frame_active = 0U;
+    g_gyro_frame_mode = 0U;
+    g_gyro_read_pending = 0U;
+    g_pending_accel = 0U;
+    g_pending_mag = 0U;
+    __enable_irq();
+    imu_queue_stats.bus_recoveries++;
+
+    /* PMU_STATUS: acc [5:4], gyr [3:2]; 01 = normal */
+    st = bmx160_read(BMX160_REG_PMU_STATUS, &pmu);
+    HAL_NVIC_EnableIRQ(TIM6_DAC_IRQn);
+
+    if ((st != HAL_OK) || (((pmu >> 4) & 0x03U) != 0x01U) || (((pmu >> 2) & 0x03U) != 0x01U))
+        return HAL_ERROR;
+    return HAL_OK;
 }
 
 HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
@@ -657,6 +761,13 @@ HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
     memset(g_imu_dma_mag_buf, 0, sizeof(g_imu_dma_mag_buf));
     memset(g_imu_dma_frame_buf, 0, sizeof(g_imu_dma_frame_buf));
     memset(g_baro_dma_buf, 0, sizeof(g_baro_dma_buf));
+    g_sample_head = 0U;
+    g_sample_tail = 0U;
+    g_last_sample_ms = HAL_GetTick();
+    g_gyro_read_pending = 0U;
+    g_pending_accel = 0U;
+    g_pending_mag = 0U;
+    memset(&g_gyro_scratch, 0, sizeof(g_gyro_scratch));
     memset(&g_bmx160, 0, sizeof(g_bmx160));
     memset(&g_bmp388, 0, sizeof(g_bmp388));
     memset(imu_data, 0, sizeof(*imu_data));
@@ -760,69 +871,196 @@ void Read_Magnetic_Blocking(IMU_Data_t *imu_data)
     imu_apply_magnetic(imu_data, buf);
 }
 
-HAL_StatusTypeDef IMU_ReadScheduled(IMU_Data_t *imu_data, uint8_t read_accel, uint8_t read_mag)
+/* Bat dau 1 frame gyro [+ accel] [+ mag] vao g_gyro_scratch.
+ * Gianh bus TRUOC roi moi ghi bien frame (tranh de len frame dang chay). */
+static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_mag)
 {
     HAL_StatusTypeDef st;
+    uint8_t reg;
+    uint8_t *buf;
+    uint16_t len;
+    uint8_t frame_mode;
 
-    if (imu_data == NULL)
-    {
-        return HAL_ERROR;
-    }
-
-    g_gyro_frame_target = imu_data;
-
-    /* Choose combined single-DMA transaction when accel/mag also requested. */
     if ((read_accel != 0U) && (read_mag != 0U))
     {
-        /* gyro + accel + mag */
-        g_gyro_frame_mode = 2U;
-        st = imu_start_read_dma(IMU_DMA_REQ_GYRO,
-                                BMX160_REG_MAG_DATA_0,
-                                g_imu_dma_frame_buf,
-                                BMX160_MAG_LEN + BMX160_GYRO_LEN + BMX160_ACCEL_LEN,
-                                imu_data);
+        /* gyro + accel + mag (doc tu MAG_DATA_0) */
+        frame_mode = 2U;
+        reg = BMX160_REG_MAG_DATA_0;
+        buf = g_imu_dma_frame_buf;
+        len = BMX160_MAG_LEN + BMX160_GYRO_LEN + BMX160_ACCEL_LEN;
     }
     else if (read_accel != 0U)
     {
         /* gyro + accel */
-        g_gyro_frame_mode = 1U;
-        st = imu_start_read_dma(IMU_DMA_REQ_GYRO,
-                                BMX160_REG_GYRO_DATA_0,
-                                g_imu_dma_frame_buf,
-                                BMX160_GYRO_LEN + BMX160_ACCEL_LEN,
-                                imu_data);
+        frame_mode = 1U;
+        reg = BMX160_REG_GYRO_DATA_0;
+        buf = g_imu_dma_frame_buf;
+        len = BMX160_GYRO_LEN + BMX160_ACCEL_LEN;
     }
     else
     {
-        /* single gyro */
-        g_gyro_frame_mode = 0U;
-        st = imu_start_read_dma(IMU_DMA_REQ_GYRO,
-                                BMX160_REG_GYRO_DATA_0,
-                                g_imu_dma_gyro_buf,
-                                BMX160_GYRO_LEN,
-                                imu_data);
+        /* chi gyro */
+        frame_mode = 0U;
+        reg = BMX160_REG_GYRO_DATA_0;
+        buf = g_imu_dma_gyro_buf;
+        len = BMX160_GYRO_LEN;
     }
 
-    if (st == HAL_OK)
+    if (imu_claim_bus(IMU_DMA_REQ_GYRO, 0U) == 0U)
     {
-        g_gyro_frame_active = 1U;
+        return HAL_BUSY;
     }
-    else
+
+    g_gyro_frame_target = &g_gyro_scratch;
+    g_gyro_frame_mode = frame_mode;
+    g_gyro_frame_active = 1U;
+    g_imu_dma_target = &g_gyro_scratch;
+
+    st = HAL_I2C_Mem_Read_DMA(hi2c3_IMU,
+                              BMX160_ADDRESS,
+                              reg,
+                              I2C_MEMADD_SIZE_8BIT,
+                              buf,
+                              len);
+    if (st != HAL_OK)
     {
         g_gyro_frame_target = NULL;
         g_gyro_frame_mode = 0U;
         g_gyro_frame_active = 0U;
+        g_imu_dma_target = NULL;
+        g_imu_dma_req = IMU_DMA_REQ_NONE;
     }
 
     return st;
 }
 
+HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag)
+{
+    HAL_StatusTypeDef st;
+    uint32_t primask;
+
+    /* Bus dang ban (baro / frame truoc): hoan lai, doc ngay khi DMA do xong.
+     * Neu van con 1 lenh hoan chua chay -> mat 1 mau (gop co accel/mag).
+     * Khoa ngat: callback I2C (prio 0) co the chen vao TIM6 (prio 1). */
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (g_imu_dma_req != IMU_DMA_REQ_NONE)
+    {
+        if (g_gyro_read_pending != 0U)
+        {
+            imu_queue_stats.dropped++;
+        }
+        g_gyro_read_pending = 1U;
+        g_pending_accel |= read_accel;
+        g_pending_mag |= read_mag;
+        imu_queue_stats.deferred++;
+        __set_PRIMASK(primask);
+        return HAL_BUSY;
+    }
+    __set_PRIMASK(primask);
+
+    st = imu_start_gyro_frame(read_accel, read_mag);
+    if (st != HAL_OK)
+    {
+        imu_queue_stats.start_errors++;
+    }
+    return st;
+}
+
+static void imu_service_pending_read(void)
+{
+    uint8_t accel, mag;
+    uint32_t primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if ((g_gyro_read_pending == 0U) || (g_imu_dma_req != IMU_DMA_REQ_NONE))
+    {
+        __set_PRIMASK(primask);
+        return;
+    }
+    accel = g_pending_accel;
+    mag = g_pending_mag;
+    g_gyro_read_pending = 0U;
+    g_pending_accel = 0U;
+    g_pending_mag = 0U;
+    __set_PRIMASK(primask);
+
+    if (imu_start_gyro_frame(accel, mag) != HAL_OK)
+    {
+        imu_queue_stats.start_errors++;
+    }
+}
+
+/* Day mau vua giai ma vao hang doi + bao main loop. Goi trong ngat DMA. */
 static void imu_finish_gyro_frame(void)
 {
+    const uint8_t mode = g_gyro_frame_mode;
+    const uint8_t head = g_sample_head;
+    const uint8_t next = (uint8_t)((head + 1U) % IMU_SAMPLE_QUEUE_LEN);
+
     g_gyro_frame_target = NULL;
     g_gyro_frame_mode = 0U;
     g_gyro_frame_active = 0U;
+
+    if (next == g_sample_tail)
+    {
+        /* Main loop bi chan > 20 ms: bo mau moi nhat */
+        imu_queue_stats.overflow++;
+    }
+    else
+    {
+        g_sample_queue[head].data = g_gyro_scratch;
+        g_sample_queue[head].mode = mode;
+        __DMB();
+        g_sample_head = next;
+        g_last_sample_ms = HAL_GetTick();
+        imu_queue_stats.pushed++;
+        {
+            const uint8_t depth =
+                (uint8_t)((next + IMU_SAMPLE_QUEUE_LEN - g_sample_tail) % IMU_SAMPLE_QUEUE_LEN);
+            if (depth > imu_queue_stats.max_depth)
+                imu_queue_stats.max_depth = depth;
+        }
+    }
     Scheduler_SetFlagFromISR(FLAG_GYRO_UPDATE);
+}
+
+uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode)
+{
+    const uint8_t tail = g_sample_tail;
+    const IMU_QueuedSample_t *s;
+
+    if ((dst == NULL) || (tail == g_sample_head))
+    {
+        return 0U;
+    }
+
+    s = &g_sample_queue[tail];
+    dst->gx = s->data.gx;
+    dst->gy = s->data.gy;
+    dst->gz = s->data.gz;
+    if (s->mode >= 1U)
+    {
+        dst->ax = s->data.ax;
+        dst->ay = s->data.ay;
+        dst->az = s->data.az;
+    }
+    if (s->mode == 2U)
+    {
+        dst->mx = s->data.mx;
+        dst->my = s->data.my;
+        dst->mz = s->data.mz;
+    }
+    if (mode != NULL)
+    {
+        *mode = s->mode;
+    }
+
+    __DMB();
+    g_sample_tail = (uint8_t)((tail + 1U) % IMU_SAMPLE_QUEUE_LEN);
+    imu_queue_stats.popped++;
+    return 1U;
 }
 /* Note: chained helpers removed - combined frame reads used instead. */
 
@@ -847,6 +1085,7 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 
     if ((imu_target == NULL) && (baro_target == NULL))
     {
+        imu_service_pending_read();
         return;
     }
 
@@ -901,17 +1140,22 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
             imu_apply_baro(baro_target, g_baro_dma_buf);
         }
     }
+
+    /* Bus vua ranh: chay lenh doc gyro bi hoan (neu co) */
+    imu_service_pending_read();
 }
 
 void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
 {
     if (hi2c == hi2c3_IMU)
     {
+        imu_queue_stats.i2c_errors++;
         g_imu_dma_req = IMU_DMA_REQ_NONE;
         g_imu_dma_target = NULL;
         g_baro_dma_target = NULL;
         g_gyro_frame_target = NULL;
         g_gyro_frame_mode = 0U;
         g_gyro_frame_active = 0U;
+        imu_service_pending_read();
     }
 }

@@ -149,6 +149,7 @@ typedef struct __attribute__((packed))
 #define TELEM_STATUS_FILTER_TUNING_SET   0x0010U   /* da nhan FilterTuning tu PC */
 #define TELEM_STATUS_KF_SET              0x0020U   /* da nhan KF tu PC */
 #define TELEM_STATUS_CALIBRATING         0x0040U   /* dang lay mau goc / bias gyro sau reset */
+#define TELEM_STATUS_VBAT_LOW            0x0080U   /* pin < VBAT_ARM_MIN: cam ARM */
 /* bit 8..11 : so lan reset sensor tu luc boot (mod 16)
  * bit 12..13: nguon reset sensor gan nhat (ResetSource_t: 0 boot, 1 USER button, 2 PC)
  * bit 14..15: ly do boot MCU (BootReason_t: 0 nguon, 1 nut RESET/NRST, 2 SW, 3 watchdog) */
@@ -158,14 +159,14 @@ typedef struct __attribute__((packed))
 /* Lenh RESET ALL (RX_RESET_SENSORS_MAGIC): ack code 5 */
 #define RESET_SENSORS_ACK_CODE           5U
 
-/* Packet1.cf_weight_*: trong so tin accel CF [0..1] * TELEM_CF_WEIGHT_SCALE (uint8) */
+/* Packet4.cf_weight_*: trong so tin accel CF [0..1] * TELEM_CF_WEIGHT_SCALE (uint8) */
 #define TELEM_CF_WEIGHT_SCALE            255.0f
-/* Packet3.cf_bias_*: bias gyro hoc online [rad/s] * TELEM_CF_BIAS_SCALE (int16,
+/* Packet4.cf_bias_*: bias gyro hoc online [rad/s] * TELEM_CF_BIAS_SCALE (int16,
  * 1e-5 rad/s / LSB, +-0.327 rad/s > CF_BIAS_MAX_RAD_S) */
 #define TELEM_CF_BIAS_SCALE              100000.0f
-/* Packet3.mag_*: [uT] * TELEM_MAG_SCALE (int16, 0.01 uT / LSB, +-327 uT) */
+/* Packet4.mag_*: [uT] * TELEM_MAG_SCALE (int16, 0.01 uT / LSB, +-327 uT) */
 #define TELEM_MAG_SCALE                  100.0f
-/* Packet3.kf: KF dang dung [N/(rad/s)^2] * TELEM_KF_SCALE (uint16, 1e-8 / LSB) */
+/* Packet5.kf: KF dang dung [N/(rad/s)^2] * TELEM_KF_SCALE (uint16, 1e-8 / LSB) */
 #define TELEM_KF_SCALE                   1.0e8f
 
 /* He so int16 cua telemetry: gia tri = int16 / TELEM_SCALE (0.001 / LSB, +-32.767) */
@@ -175,6 +176,14 @@ typedef struct __attribute__((packed))
  *  values[1] = gyro LPF cutoff [Hz] * 10   values[2] = accel LPF cutoff [Hz] * 10
  *  values[3] = (1 - CF alpha tren dat) * 1e6 (uint16)
  *  values[4] = (1 - CF alpha khi bay) * 1e6 (uint16)
+ *  values[5] = FILTER_FLAG_* (bit0 accel khi bay)
+ *  values[6] = FILTER_EXT_MARKER ('AE') -> co phan uoc luong goc:
+ *    [7] norm sigma [m/s^2]*1000   [8] rate sigma [deg/s]*10
+ *    [9] angle sigma [deg]*100     [10] nguong bay (x m g)*1000
+ *    [11] settle alpha*10000       [12] settle nguong xong [deg]*100
+ *    [13] settle xong [ms]         [14] settle toi da [ms] (0 = tat)
+ *    [15] FILTER_EXT_FLAG_*        [16] bias Ki gain*1000
+ *    [17] deadband vong angle [deg]*100
  *  ack code 8 */
 #define RX_FILTER_TUNING_MAGIC   0x4C46U   /* 'LF' */
 #define FILTER_CUTOFF_RX_SCALE   10.0f
@@ -186,6 +195,30 @@ typedef struct __attribute__((packed))
  *  KF ngoai [KF_ONLINE_MIN, KF_ONLINE_MAX] -> bo qua, KHONG ack. ack code 9 */
 #define RX_KF_MAGIC              0x4B46U   /* 'KF' */
 #define KF_ACK_CODE              9U
+
+/* Goi RX_RESET_SENSORS_ID voi values[0] = magic nay: torque feedforward roll/pitch
+ *  values[1] = tau_x [N*m] * TORQUE_FF_RX_SCALE, values[2] = tau_y (int16, 1e-4 N*m / LSB)
+ *  Vuot +-TORQUE_FF_MAX_NM -> bo qua, KHONG ack. ack code 13 */
+#define RX_TORQUE_FF_MAGIC       0x5446U   /* 'TF' */
+#define TORQUE_FF_RX_SCALE       10000.0f
+#define TORQUE_FF_ACK_CODE       13U
+
+/* Goi RX_RESET_SENSORS_ID voi values[0] = magic nay: doi map motor realtime
+ *  values[1..4] = kenh TIM2 (1..4) cho FL, FR, BL, BR (phai la hoan vi)
+ *  Chi nhan khi mode SAFETY / TEST. ack code 10, sai -> ack MOTOR_CMD_REJECT */
+#define RX_MOTOR_MAP_MAGIC       0x4D4DU   /* 'MM' */
+#define MOTOR_MAP_ACK_CODE       10U
+
+/* Goi RX_RESET_SENSORS_ID voi values[0] = magic nay: quay 1 motor
+ *  values[1] = MotorTestTarget_t (0 = motor logic FL/FR/BL/BR, 1 = kenh TIM2)
+ *  values[2] = index 0..3 (FL,FR,BL,BR hoac CH1..CH4)
+ *  values[3] = duty * 1000 (0 = DUNG; kep MOTOR_TEST_DUTY_MAX)
+ *  values[4] = thoi gian [ms] (kep MOTOR_TEST_DURATION_MAX) -> PC gui lai de giu quay
+ *  Chi nhan khi mode TEST (lenh DUNG thi luon nhan). ack code 11 */
+#define RX_MOTOR_TEST_MAGIC      0x544DU   /* 'MT' */
+#define MOTOR_TEST_ACK_CODE      11U
+/* Lenh motor bi tu choi (sai mode / tham so sai). ack_seq16 = seq lenh do */
+#define MOTOR_CMD_REJECT_ACK_CODE 12U
 
 /* Goi RX_RESET_SENSORS_ID voi values[0] = magic nay: tham so cat canh / nghieng
  *  values[1] = pid_enable_ratio * 1000    values[2] = landed_ratio * 1000
@@ -218,99 +251,207 @@ typedef struct
     uint8_t buffer[sizeof(RxPidRateAngle_t)];
 } PidRxAssembler_t;
 /* =========================================================
- * PACKET 1 (32 BYTE)
+ * TELEMETRY LAYOUT
+ *
+ * Moi burst = 3 goi 32 byte (FIFO TX nRF24 chua dung 3 payload), cung sequence:
+ *   slot 0: Packet1 TRANG THAI BAY  (moi burst)
+ *   slot 1: Packet2 DIEU KHIEN      (moi burst)
+ *   slot 2: xoay vong theo sequence & 7:
+ *           1, 3, 5, 7 -> Packet6 NAV      (~200 Hz)
+ *           0, 4       -> Packet3 GPS      (~100 Hz)
+ *           2          -> Packet4 DEBUG    (~50 Hz)
+ *           6          -> Packet5 CAU HINH (~50 Hz)
+ * PC ghep P1 + P2 cung sequence; P3..P6 lay ban moi nhat.
+ * ========================================================= */
+
+#define TELEM_ID_STATE    1U
+#define TELEM_ID_CONTROL  2U
+#define TELEM_ID_GPS      3U
+#define TELEM_ID_DEBUG    4U
+#define TELEM_ID_CONFIG   5U
+#define TELEM_ID_NAV      6U
+
+/* Packet1.thrust: N * TELEM_THRUST_SCALE (int16, 0.01 N / LSB, +-327 N) */
+#define TELEM_THRUST_SCALE               100.0f
+
+/* Packet3.fix: bit 0..2 fix_type, bit 3 gnssFixOK, bit 4 lat/lon/hMSL hop le */
+#define TELEM_GPS_FIX_TYPE_MASK          0x07U
+#define TELEM_GPS_FIX_OK                 0x08U
+#define TELEM_GPS_LLH_VALID              0x10U
+
+/* =========================================================
+ * PACKET 1 - TRANG THAI BAY (32 BYTE, moi burst)
  * ========================================================= */
 
 typedef struct __attribute__((packed))
 {
-    uint8_t  id;
+    uint8_t  id;            /* TELEM_ID_STATE */
     uint16_t sequence;
 
-    int16_t  u_esc_fl;      /* * TELEM_SCALE */
-    int16_t  u_esc_fr;
-    int16_t  u_esc_bl;
-    int16_t  u_esc_br;
-
-    float omega_body_x;     /* rad/s */
-    float omega_body_y;
-    float omega_body_z;
-
     uint16_t status_flags;  /* TELEM_STATUS_* */
-    float   battery;        /* V */
+    uint8_t  ack_code;      /* ma lenh PC cuoi drone da ap dung (0 = chua co) */
+    uint16_t ack_seq16;     /* sequence (16 bit thap) cua lenh do */
+    uint8_t  mode;          /* SystemMode_t */
+    uint16_t battery_mv;    /* mV */
 
-    uint8_t cf_weight_phi;  /* trong so accel CF roll  * TELEM_CF_WEIGHT_SCALE */
-    uint8_t cf_weight_theta;/* trong so accel CF pitch * TELEM_CF_WEIGHT_SCALE */
+    int16_t  euler_x;       /* rad * TELEM_SCALE */
+    int16_t  euler_y;
+    int16_t  euler_z;
 
-    uint8_t reserved;       /* 0xA0 | g_last_pid_code */
+    int16_t  omega_x;       /* rad/s * TELEM_SCALE (+-32.7 rad/s) */
+    int16_t  omega_y;
+    int16_t  omega_z;
+
+    int16_t  accel_body_x;  /* m/s^2 * TELEM_SCALE */
+    int16_t  accel_body_y;
+    int16_t  accel_body_z;
+
+    uint8_t  reserved[3];
 
 } Packet1_t;
 
 /* =========================================================
- * PACKET 2 (32 BYTE)
+ * PACKET 2 - DIEU KHIEN (32 BYTE, moi burst)
  * ========================================================= */
 
 typedef struct __attribute__((packed))
 {
-    uint8_t  id;
+    uint8_t  id;            /* TELEM_ID_CONTROL */
     uint16_t sequence;
 
-    int16_t angle_sp_roll;  /* rad * TELEM_SCALE */
-    int16_t angle_sp_pitch;
-    int16_t distance;       /* mm */
+    int16_t  thrust_sp;     /* N * TELEM_THRUST_SCALE */
+    int16_t  angle_sp_roll; /* rad * TELEM_SCALE */
+    int16_t  angle_sp_pitch;
 
-    int16_t euler_x;        /* rad * TELEM_SCALE */
-    int16_t euler_y;
-    int16_t euler_z;
+    int16_t  rate_sp_p;     /* rad/s * TELEM_SCALE */
+    int16_t  rate_sp_q;
+    int16_t  rate_sp_r;
 
-    int16_t accel_body_x;   /* m/s^2 * TELEM_SCALE */
-    int16_t accel_body_y;
-    int16_t accel_body_z;
+    int16_t  tau_x;         /* N*m * TELEM_SCALE */
+    int16_t  tau_y;
+    int16_t  tau_z;
 
+    int16_t  distance;      /* mm */
     uint16_t tof_sample_sequence; /* sample count, reset epoch, latest-sample validity */
+    float    baro_alt;
 
-    float thrust_sp;        /* N */
-    float baro_pressure;
-
-    uint8_t reserved;       /* g_last_pid_seq16 byte thap */
+    uint8_t  reserved[3];
 
 } Packet2_t;
 
 /* =========================================================
- * PACKET 3 (32 BYTE)
+ * PACKET 3 - GPS (32 BYTE, slot xoay vong)
  * ========================================================= */
 
 typedef struct __attribute__((packed))
 {
-    uint8_t  id;
+    uint8_t  id;            /* TELEM_ID_GPS */
     uint16_t sequence;
 
-    int16_t sp_p;           /* rate_sp rad/s * TELEM_SCALE */
-    int16_t sp_q;
-    int16_t sp_r;
+    int32_t  lat_e7;        /* 1e-7 deg */
+    int32_t  lon_e7;
+    int32_t  hmsl_mm;
 
-    int16_t tau_x;          /* N*m * TELEM_SCALE */
-    int16_t tau_y;
-    int16_t tau_z;
+    int16_t  vel_n_cm_s;
+    int16_t  vel_e_cm_s;
+    int16_t  vel_d_cm_s;
 
-    int16_t euler_offset_x; /* deg * TELEM_SCALE (= -trim) */
-    int16_t euler_offset_y;
+    uint16_t h_acc_cm;      /* kep 65535 */
+    uint16_t v_acc_cm;
+    uint8_t  s_acc_cm_s;    /* kep 255 */
+    uint16_t pdop_x100;
+    uint8_t  num_sv;
+    uint8_t  fix;           /* TELEM_GPS_* */
+    uint8_t  update_count;  /* so khung NAV-PVT (mod 256): doi = co du lieu moi */
 
-    int16_t mag_x;          /* uT * TELEM_MAG_SCALE */
-    int16_t mag_y;
-    int16_t mag_z;
-
-    int16_t cf_bias_phi;    /* rad/s * TELEM_CF_BIAS_SCALE */
-    int16_t cf_bias_theta;
-    uint16_t kf;            /* KF * TELEM_KF_SCALE */
-
-    uint8_t reserved;       /* g_last_pid_seq16 byte cao */
+    uint8_t  reserved;
 
 } Packet3_t;
+
+/* =========================================================
+ * PACKET 4 - DEBUG (32 BYTE, slot xoay vong)
+ * ========================================================= */
+
 typedef struct __attribute__((packed))
 {
-    Packet1_t p1;
-    Packet2_t p2;
-    Packet3_t p3;
+    uint8_t  id;            /* TELEM_ID_DEBUG */
+    uint16_t sequence;
+
+    int16_t  mag_x;         /* uT * TELEM_MAG_SCALE */
+    int16_t  mag_y;
+    int16_t  mag_z;
+
+    int16_t  cf_bias_phi;   /* rad/s * TELEM_CF_BIAS_SCALE */
+    int16_t  cf_bias_theta;
+
+    uint8_t  cf_weight_phi; /* trong so accel CF * TELEM_CF_WEIGHT_SCALE */
+    uint8_t  cf_weight_theta;
+
+    uint8_t  reserved[17];
+
+} Packet4_t;
+
+/* =========================================================
+ * PACKET 5 - CAU HINH (32 BYTE, slot xoay vong)
+ * ========================================================= */
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;            /* TELEM_ID_CONFIG */
+    uint16_t sequence;
+
+    int16_t  euler_offset_x; /* deg * TELEM_SCALE (= -trim) */
+    int16_t  euler_offset_y;
+    uint16_t kf;             /* KF * TELEM_KF_SCALE */
+
+    uint8_t  motor_map[4];   /* kenh TIM2 (1..4) cua FL, FR, BL, BR */
+    uint8_t  motor_test;     /* MOTOR_TEST_STATUS_* (PWM.h) */
+    uint16_t motor_test_duty; /* duty * 1000 dang test */
+
+    uint8_t  reserved[16];
+
+} Packet5_t;
+
+/* =========================================================
+ * PACKET 6 - NAV (32 BYTE, slot xoay vong)
+ *   Buoc A: tinh trang GPS + vi tri N/E/D so voi home (GPS tho).
+ *   Cac buoc sau them van toc / vi tri uoc luong + setpoint vao reserved.
+ * ========================================================= */
+
+/* Packet6.flags */
+#define TELEM_NAV_GPS_OK      0x01U
+#define TELEM_NAV_HOME_SET    0x02U
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;            /* TELEM_ID_NAV */
+    uint16_t sequence;
+
+    uint8_t  flags;         /* TELEM_NAV_* */
+    uint8_t  fail_reasons;  /* GPS_NAV_FAIL_* (gps_nav.h) */
+
+    int32_t  pos_n_cm;      /* vi tri so voi home (GPS tho) */
+    int32_t  pos_e_cm;
+    int32_t  pos_d_cm;
+
+    uint8_t  reserved[15];
+
+} Packet6_t;
+
+typedef union
+{
+    Packet3_t gps;
+    Packet4_t debug;
+    Packet5_t config;
+    Packet6_t nav;
+
+} TelemetrySlot_t;
+
+typedef struct __attribute__((packed))
+{
+    Packet1_t       p1;
+    Packet2_t       p2;
+    TelemetrySlot_t slot;
 
 } TelemetryFrame96_t;
 
@@ -321,6 +462,10 @@ typedef struct __attribute__((packed))
 _Static_assert(sizeof(Packet1_t) == 32, "Packet1 size error");
 _Static_assert(sizeof(Packet2_t) == 32, "Packet2 size error");
 _Static_assert(sizeof(Packet3_t) == 32, "Packet3 size error");
+_Static_assert(sizeof(Packet4_t) == 32, "Packet4 size error");
+_Static_assert(sizeof(Packet5_t) == 32, "Packet5 size error");
+_Static_assert(sizeof(Packet6_t) == 32, "Packet6 size error");
+_Static_assert(sizeof(TelemetrySlot_t) == 32, "Slot size error");
 _Static_assert(sizeof(TelemetryFrame96_t) == 96, "Frame size error");
 _Static_assert(sizeof(RxPidRateAngle_t) == 42, "RxPidRateAngle size error");
 _Static_assert(sizeof(RxPidPosVel_t) == 42, "RxPidPosVel size error");

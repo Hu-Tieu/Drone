@@ -34,8 +34,6 @@ extern "C" {
 
 extern TIM_HandleTypeDef htim2;
 
-extern TIM_HandleTypeDef htim5;
-
 extern TIM_HandleTypeDef htim6;
 
 extern TIM_HandleTypeDef htim8;
@@ -45,7 +43,6 @@ extern TIM_HandleTypeDef htim8;
 /* USER CODE END Private defines */
 
 void MX_TIM2_Init(void);
-void MX_TIM5_Init(void);
 void MX_TIM6_Init(void);
 void MX_TIM8_Init(void);
 

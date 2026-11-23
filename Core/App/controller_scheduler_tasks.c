@@ -7,7 +7,7 @@
 #include "RF24/rf24.h"
 #include "TOF/tof.h"
 #include "Battery/battery.h"
-#include <stdio.h>
+#include <string.h>
 
 /* mode table moved from header to C file to avoid multiple-definition
    and circular-include problems. */
@@ -68,6 +68,9 @@ static uint32_t gyro_pipeline_count = 0U;
 
 static uint8_t on_ground = 1U;
 static uint16_t airborne_ticks = 0U;
+
+/* = 1 khi pin yeu (hoac chua do xong: LPF khoi dong tu 0 V) -> cam ARM */
+static uint8_t vbat_low = 1U;
 
 static FlightTuning_t flight_tuning = {
     .pid_enable_ratio    = PID_ENABLE_THRUST_RATIO,
@@ -152,6 +155,20 @@ SystemMode_t Scheduler_GetMode(void)
     return mode;
 }
 
+uint8_t Scheduler_IsVbatLow(void)
+{
+    return vbat_low;
+}
+
+/* Cap nhat co pin yeu, co tre: < MIN -> low, > MIN + HYST -> ok */
+static void update_vbat_state(float vbat)
+{
+    if (vbat < VBAT_ARM_MIN)
+        vbat_low = 1U;
+    else if (vbat > (VBAT_ARM_MIN + VBAT_ARM_HYST))
+        vbat_low = 0U;
+}
+
 /* Tren dat -> cat canh: thrust >= LANDED_THRUST_RATIO * m * g lien tuc AIRBORNE_CONFIRM_MS.
  * Dang bay -> tren dat: PID tat hoac thrust < GROUND_RETURN_THRUST_RATIO * m * g. */
 static void update_ground_state(const ControlSystem_t *sys, uint8_t pid_active)
@@ -186,6 +203,7 @@ static void freeze_integrators(ControlSystem_t *sys)
 
 void Scheduler_ForceSafetyMode(uint8_t allow_rearm)
 {
+    PWM_MotorTest_Stop();
     mode = SYSTEM_MODE_SAFETY;
     cfg = &mode_table[SYSTEM_MODE_SAFETY];
     safety_rearm_required = 1U;
@@ -195,21 +213,112 @@ void Scheduler_ForceSafetyMode(uint8_t allow_rearm)
     gyro_pipeline_count = 0U;
 }
 
+/* ---------------- Watchdog mau IMU ----------------
+ * Rate loop, ESC_Output, NRF24_Send deu chay theo mau gyro (DMA I2C3). DMA ket
+ * (va dap, sut ap cam bien giu SCL/SDA) -> tat ca dung, PWM giu gia tri cuoi
+ * -> motor quay mai, mat telemetry, can dieu khien vo tac dung.
+ *   > IMU_STALL_RECOVER_MS khong co mau: khoi phuc bus (moi IMU_RECOVER_RETRY_MS)
+ *   > IMU_STALL_CUT_MS hoac cam bien mat cau hinh: tat motor + SAFETY (phai gat
+ *     cong tac ve SAFETY roi moi ARM lai), van gui telemetry de PC thay. */
+#define IMU_STALL_RECOVER_MS   15U    /* 12 mau 800 Hz */
+#define IMU_STALL_CUT_MS       100U
+#define IMU_RECOVER_RETRY_MS   50U
+#define IMU_STALL_TELEM_MS     20U    /* gui telemetry thay rate loop khi ket */
+
+volatile uint32_t g_imu_stall_cut_count = 0U;
+
+static void imu_stall_cut_motors(ControlSystem_t *sys)
+{
+    Scheduler_ForceSafetyMode(1U);
+    ESC_Force(&sys->signals.u_esc);
+    ESC_Output(&sys->signals.u_esc);
+    sys->signals.thrust_sp = 0.0f;
+}
+
+void Scheduler_ImuWatchdog(SchedulerContext_t *ctx)
+{
+    static uint8_t stalled = 0U;
+    static uint8_t motors_cut = 0U;
+    static uint32_t last_recover_ms = 0U;
+    static uint32_t last_telem_ms = 0U;
+    ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
+    const uint32_t age = IMU_MsSinceLastSample();
+    const uint32_t now = HAL_GetTick();
+
+    if (age < IMU_STALL_RECOVER_MS)
+    {
+        stalled = 0U;
+        motors_cut = 0U;
+        return;
+    }
+
+    if (stalled == 0U)
+    {
+        stalled = 1U;
+        last_recover_ms = now - IMU_RECOVER_RETRY_MS;   /* thu ngay lan dau */
+    }
+
+    if ((now - last_recover_ms) >= IMU_RECOVER_RETRY_MS)
+    {
+        last_recover_ms = now;
+        if ((IMU_BusRecover() != HAL_OK) && (motors_cut == 0U))
+        {
+            /* Cam bien da reset (mat cau hinh): mau doc duoc se sai -> khong bay tiep */
+            motors_cut = 1U;
+            g_imu_stall_cut_count++;
+            imu_stall_cut_motors(sys);
+        }
+    }
+
+    if ((motors_cut == 0U) && (IMU_MsSinceLastSample() >= IMU_STALL_CUT_MS))
+    {
+        motors_cut = 1U;
+        g_imu_stall_cut_count++;
+        imu_stall_cut_motors(sys);
+    }
+
+    if (motors_cut != 0U)
+    {
+        /* Giu motor tat (phong co cho nao xuat lai PWM) */
+        ESC_Force(&sys->signals.u_esc);
+        ESC_Output(&sys->signals.u_esc);
+        if ((now - last_telem_ms) >= IMU_STALL_TELEM_MS)
+        {
+            last_telem_ms = now;
+            NRF24_Send();
+        }
+    }
+}
+
 /* ---------------- Task handlers ---------------- */
 
-// Schedule IMU DMA read at gyro rate; include accel/mag only when due
-static void handle_gyro_read_req(SchedulerContext_t *ctx) {
+// Goi tu ngat TIM6 o GYRO_UPDATE_HZ: phat lenh doc IMU (DMA), kem accel/mag khi toi luot.
+// Chay trong ngat nen van doc du 800 mau/s ke ca khi main loop dang ban (ToF).
+void Scheduler_GyroReadFromISR(void) {
     const uint8_t read_accel = ((gyro_read_tick % (GYRO_UPDATE_HZ / ACCEL_UPDATE_HZ)) == 0U);
     const uint8_t read_mag   = ((gyro_read_tick % (GYRO_UPDATE_HZ / MAG_UPDATE_HZ)) == 0U);
 
-    ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    (void)IMU_ReadScheduled(&sys->sensor.imu, read_accel, read_mag);
+    (void)IMU_ReadScheduled(read_accel, read_mag);
     gyro_read_tick++;
 }
 
-// Runs after gyro DMA completes: estimator update + control loops
+static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode);
+
+// Gyro DMA xong (mau nam trong hang doi IMU): xu ly LAN LUOT tung mau dang cho.
+// Neu main loop vua bi chan (ToF), cac mau bi tre duoc tinh bu theo dung thu tu
+// -> loc / uoc luong goc / rate loop khong mat du lieu.
 static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
+    uint8_t imu_mode;
+
+    while (IMU_PopSample(&sys->sensor.imu, &imu_mode) != 0U) {
+        gyro_process_sample(sys, imu_mode);
+    }
+}
+
+// Xu ly 1 mau IMU: estimator + cac vong dieu khien (giong pipeline cu).
+// imu_mode: 0 chi gyro, 1 co accel moi, 2 co accel + mag moi.
+static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     gyro_pipeline_count++;
 
     /* =====================================================
@@ -260,7 +369,11 @@ static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
      *                   RATE LOOP 400Hz
      * ===================================================== */
     if ( (gyro_pipeline_count % (GYRO_UPDATE_HZ / RATE_LOOP_HZ)) == 0U) {
-        if (mode == SYSTEM_MODE_TEST)
+        if ((mode == SYSTEM_MODE_TEST) && (PWM_MotorTest_Run(HAL_GetTick()) != 0U))
+        {
+            /* Test 1 motor tu PC: bo qua can ga, PWM da xuat trong PWM_MotorTest_Run */
+        }
+        else if (mode == SYSTEM_MODE_TEST)
         {
             float raw_thrust = sys->sensor.ibus.channel[2];
             sys->signals.u_esc.fl = raw_thrust;
@@ -273,7 +386,10 @@ static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
         {
             Controller_Rate_Loop(&sys->rate_ctrl, &sys->state,&sys->signals.torque_pid, &sys->signals.rate_sp);
 
-            Motor_Mixer(&sys->signals.torque_pid, tilt_compensated_thrust(sys),
+            /* torque_total = PID + feedforward bu lech trong tam (tu PC) */
+            const float thrust_mix = tilt_compensated_thrust(sys);
+            Controller_ComputeTorqueTotal(sys, thrust_mix);
+            Motor_Mixer(&sys->signals.torque_total, thrust_mix,
                         &sys->signals.motor_desired);
 
             Motor_Inverse_Model(&sys->signals.motor_desired,&sys->signals.u_esc, sys->sensor.battery);
@@ -309,7 +425,9 @@ static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
     /* =====================================================
      *                   ACCEL LPF 200Hz
      * ===================================================== */
-    if (gyro_pipeline_count % (GYRO_UPDATE_HZ/ACCEL_UPDATE_HZ) == 0) {
+    /* Theo du lieu: chi chay khi mau nay co accel moi (thay cho dem modulo,
+     * de khong lech nhip neu co mau gyro bi mat). */
+    if (imu_mode >= 1U) {
 
         Accel_LPF(&sys->sensor, &sys->state,&sys->estimator, &sys->accel_lpf);
         sys->state.total_thrust = sys->signals.thrust_sp;
@@ -359,14 +477,10 @@ static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
      /* =====================================================
      *                   MAG LPF 25Hz
      * ===================================================== */
-    if ((gyro_pipeline_count % (GYRO_UPDATE_HZ/ MAG_UPDATE_HZ))== 0U)
+    if (imu_mode == 2U)
     {
         Mag_LPF(&sys->sensor, &sys->state,&sys->estimator, &sys->mag_lpf);
         Estimator_Angle(&sys->state, &sys->estimator, MAG_ANGLE);
-        if (HAL_GetTick() - rpm_last_capture > 500U) {
-            sys->sensor.motor_rpm = 0.0f;
-            rpm_last_capture = HAL_GetTick();
-        }
     }
     /* =====================================================
      *                   POSITION LOOP 25Hz
@@ -384,10 +498,12 @@ static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
 static void handle_vbat_half(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     ADC_GetVbat(&sys->sensor.battery, ADC_CHANNEL_VBAT_HALF);
+    update_vbat_state(sys->sensor.battery);
 }
 static void handle_vbat_full(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     ADC_GetVbat(&sys->sensor.battery, ADC_CHANNEL_VBAT_FULL);
+    update_vbat_state(sys->sensor.battery);
 }
 
 /* RF24 IRQ handler */
@@ -405,6 +521,10 @@ static void handle_receiver(SchedulerContext_t *ctx) {
             requested_mode = SYSTEM_MODE_SAFETY;
         /* Chua nhan offset accel tu PC (khoi dong / reset sensor): cam bay */
         if ((requested_mode == SYSTEM_MODE_FLIGHT) && (AccelOffset_IsValid() == 0U))
+            requested_mode = SYSTEM_MODE_SAFETY;
+        /* Pin yeu: khong cho ARM bat ky mode nao tu SAFETY. Da ARM roi thi
+         * khong cat giua chung (tranh roi khi sut ap luc tai nang). */
+        if ((vbat_low != 0U) && (mode == SYSTEM_MODE_SAFETY))
             requested_mode = SYSTEM_MODE_SAFETY;
 
         SystemMode_t previous_mode = mode;
@@ -430,21 +550,20 @@ static void handle_receiver(SchedulerContext_t *ctx) {
             sys->signals.rate_sp.r = 0.0f;
         }
 
+        /* Test motor chi hop le trong TEST: gat cong tac ra la tat ngay */
+        if (mode != SYSTEM_MODE_TEST)
+            PWM_MotorTest_Stop();
+
         cfg = &mode_table[mode];
         Receiver_Mapping(&sys->sensor, &sys->signals, mode);
     }
 }
 
-/* Update motor RPM measurements */
-static void handle_rpm_half(SchedulerContext_t *ctx) {
+/* GPS: parse byte moi tu USART1, NAV-PVT -> sys->sensor.gps */
+static void handle_gps(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    Motor_RPM_Update_Half(&sys->sensor.motor_rpm);
-    rpm_last_capture = HAL_GetTick();
-}
-static void handle_rpm_full(SchedulerContext_t *ctx) {
-    ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    Motor_RPM_Update_Full(&sys->sensor.motor_rpm);
-    rpm_last_capture = HAL_GetTick();
+    if (GPS_Process(&sys->sensor.gps) != 0U)
+        GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(mode >= SYSTEM_MODE_TEST));
 }
 
 /* Read TOF sensor if enabled */
@@ -462,19 +581,25 @@ static void handle_tof(SchedulerContext_t *ctx) {
 
 /* Lower-priority placeholder */
 static void handle_lower(SchedulerContext_t *ctx) {
-    (void)ctx;
+    ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
+    /* 10 Hz: iBUS mat frame > 100 ms -> khoi dong lai UART5 + DMA */
+    (void)Receiver_CheckLink(&g_receiver);
+    /* 10 Hz: du phong timeout test motor neu vong gyro ngung chay (IMU loi) */
+    if ((PWM_MotorTest_IsActive() != 0U) &&
+        ((mode != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))
+        PWM_MotorTest_Stop();
+    /* 10 Hz: phat hien mat goi GPS (khong co NAV-PVT moi thi handle_gps khong chay) */
+    GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(mode >= SYSTEM_MODE_TEST));
 }
 
 /* ---------------- Scheduler table ---------------- */
 const SchedulerTask_t scheduler_tasks[] = {
     {FLAG_GYRO_UPDATE,       handle_gyro_update_pipeline},
-    {FLAG_GYRO_READ_REQ,     handle_gyro_read_req},
     {FLAG_VBAT_HALF_UPDATE,  handle_vbat_half},
     {FLAG_VBAT_FULL_UPDATE,  handle_vbat_full},
     {FLAG_RF24_IRQ,          handle_rf24},
     {FLAG_RECEIVER_IBUS,     handle_receiver},
-    {FLAG_RPM_HALF,          handle_rpm_half},
-    {FLAG_RPM_FULL,          handle_rpm_full},
+    {FLAG_GPS,               handle_gps},
     {FLAG_VL53CX_IRQ,        handle_tof},
     {FLAG_LOWER_LOOP,        handle_lower},
 };

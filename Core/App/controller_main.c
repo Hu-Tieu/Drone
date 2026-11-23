@@ -2,31 +2,22 @@
 #include "PWM/PWM.h"
 #include "controller_scheduler.h"
 #include "controller_scheduler_tasks.h"
-#include "stdio.h"
 #include "IMU/accel_offset.h"
 #include "TOF/tof.h"
 
-/* Alpha CF khi bay: xem FILTER_CF_ALPHA_FLIGHT_DEFAULT (controller_main.h),
- * chinh online qua Controller_SetFilterTuning */
-/* Nguong thrust coi la dang bay, giong control_pid_enabled() */
-#define ACCEL_CF_FLIGHT_THRUST_RATIO 0.5f
-
-/* ---- Trong so tin cay accel (alpha mem), w = w_norm * w_rate * w_angle ----
- * w_norm : |‖a‖ - g| (dang tang toc / rung). 0.5 -> o 1.0 m/s^2 w = 0.018
- *          (tuong duong gate cung cu ACCEL_CF_NORM_REJECT_M_S2 = 1.0)
+/* Cac tham so uoc luong goc (sigma trong so accel, nguong bay, settle, hoc
+ * bias, deadband vong angle) nam trong FilterTuning_t (controller_main.h),
+ * mac dinh ANGLE_EST_*_DEFAULT, chinh online tu PC cung goi 'LF'.
+ *
+ * ---- Trong so tin cay accel (alpha mem), w = w_norm * w_rate * w_angle ----
+ * w_norm : |‖a‖ - g| (dang tang toc / rung). sigma 0.5 -> o 1.0 m/s^2 w = 0.018
  * w_rate : |omega| lon -> goc accel tre do LPF accel -> tin it lai
  * w_angle: |goc accel - goc gyro| lon -> accel dang sai (chi ap khi bay;
- *          tren dat accel tin duoc nen bo de goc luon hoi phuc duoc) */
-#define ACCEL_CF_NORM_SIGMA_M_S2     0.5f
-#define ACCEL_CF_RATE_SIGMA_RAD_S    1.0f                    /* ~57 deg/s */
-#define ACCEL_CF_ANGLE_SIGMA_RAD     (10.0f * (float)M_PI / 180.0f)
-
-/* ---- Hoc bias gyro online (thanh phan I cua CF) ----
- * Ki = GAIN * (kp/2)^2, kp = (1-alpha)/dt_acc. Alpha ground 0.9975 -> hoi tu
- * ~15-20 s; alpha flight 0.99975 -> gan nhu dung hoc (chu y: khi bay accel
- * luon keo goc ve 0 nen KHONG nen hoc bias manh luc bay). */
-#define CF_BIAS_KI_GAIN              1.0f
-#define CF_BIAS_LEARN_IN_FLIGHT      0U       /* 1 = cho hoc ca khi bay */
+ *          tren dat accel tin duoc nen bo de goc luon hoi phuc duoc)
+ *
+ * ---- Hoc bias gyro online (thanh phan I cua CF) ----
+ * Ki = gain * (kp/2)^2, kp = (1-alpha)/dt_acc. Alpha ground 0.9975 -> hoi tu
+ * ~15-20 s. Khi bay accel luon keo goc ve 0 nen KHONG nen hoc bias luc bay. */
 #define CF_BIAS_LEARN_MIN_WEIGHT     0.5f     /* chi hoc khi accel dang tin */
 #define CF_BIAS_MAX_RAD_S            (5.0f * (float)M_PI / 180.0f)
 /* Chi hoc bias khi drone DUNG YEN: w >= 0.5 van cho hoc khi dang cam/xoay
@@ -38,15 +29,10 @@
  * that b chi tao e = b/kp (kp ~1/s -> 1 deg/s ~ 1 deg). Khong tich phan e lon. */
 #define CF_BIAS_LEARN_MAX_ERR_RAD    (3.0f * (float)M_PI / 180.0f)
 
-/* ---- Settle sau khi tiep dat ----
- * Luc bay goc troi vai do (bias khoa, accel khong do duoc nghieng khi hover).
- * Cu de PI binh thuong thi sai so nay bi hoc vao bias -> bias lech, mat > 5 s
- * moi on lai. Sau tiep dat: dung yen -> alpha nhanh (kp = 10/s, goc ve accel
- * ~0.1 s), KHONG hoc bias; xong khi |e| < 1 deg lien tuc 0.25 s (toi da 2 s). */
-#define CF_SETTLE_ALPHA              0.95f
-#define CF_SETTLE_DONE_ERR_RAD       (1.0f * (float)M_PI / 180.0f)
-#define CF_SETTLE_DONE_TICKS         (ACCEL_UPDATE_HZ / 4U)
-#define CF_SETTLE_MAX_TICKS          (2U * ACCEL_UPDATE_HZ)
+/* ---- Settle sau khi tiep dat (tham so trong FilterTuning_t) ----
+ * Luc bay goc troi vai do (accel khong do duoc nghieng khi hover). Sau tiep
+ * dat: dung yen -> alpha nhanh (0.95 -> kp = 10/s, goc ve accel ~0.1 s),
+ * KHONG hoc bias; xong khi |e| < nguong lien tuc settle_done (toi da settle_max). */
 #define RESET_CALIB_SAMPLES 800U   // ~1s o 800Hz, giam nhieu khi uoc luong bias
 #define PID_DERIVATIVE_CUTOFF_HZ 30.0f
 #define PID_DERIVATIVE_OUTPUT_LIMIT_FRACTION 0.25f
@@ -67,6 +53,19 @@ static FilterTuning_t g_filter_tuning = {
     .cf_alpha_ground = FILTER_CF_ALPHA_GROUND_DEFAULT,
     .cf_alpha_flight = FILTER_CF_ALPHA_FLIGHT_DEFAULT,
     .accel_in_flight = FILTER_ACCEL_IN_FLIGHT_DEFAULT,
+    .norm_sigma_m_s2      = ANGLE_EST_NORM_SIGMA_DEFAULT,
+    .rate_sigma_rad_s     = ANGLE_EST_RATE_SIGMA_DEFAULT,
+    .angle_sigma_rad      = ANGLE_EST_ANGLE_SIGMA_DEFAULT,
+    .flight_thrust_ratio  = ANGLE_EST_FLIGHT_RATIO_DEFAULT,
+    .thrust_az_comp       = ANGLE_EST_THRUST_AZ_COMP_DEFAULT,
+    .settle_alpha         = ANGLE_EST_SETTLE_ALPHA_DEFAULT,
+    .settle_done_err_rad  = ANGLE_EST_SETTLE_ERR_DEFAULT,
+    .settle_done_ticks    = (uint16_t)(ANGLE_EST_SETTLE_DONE_MS_DEFAULT * ACCEL_UPDATE_HZ / 1000U),
+    .settle_max_ticks     = (uint16_t)(ANGLE_EST_SETTLE_MAX_MS_DEFAULT * ACCEL_UPDATE_HZ / 1000U),
+    .bias_enable          = ANGLE_EST_BIAS_ENABLE_DEFAULT,
+    .bias_learn_in_flight = ANGLE_EST_BIAS_IN_FLIGHT_DEFAULT,
+    .bias_ki_gain         = ANGLE_EST_BIAS_KI_GAIN_DEFAULT,
+    .angle_deadband_rad   = ANGLE_EST_DEADBAND_DEFAULT,
 };
 static uint8_t g_filter_tuning_received = 0U;
 static inline float clamp(float duty)
@@ -76,6 +75,10 @@ static inline float clamp(float duty)
 
 static inline float wrap_pi(float angle)
 {
+    /* inf / so qua lon: tru 2pi khong doi gia tri -> while chay mai (treo MCU).
+     * NaN cung tra 0 de khong lan vao estimator / PID. */
+    if (!(fabsf(angle) < 1000.0f))
+        return 0.0f;
     while (angle > M_PI)  angle -= 2.0f * M_PI;
     while (angle < -M_PI) angle += 2.0f * M_PI;
     return angle;
@@ -199,7 +202,7 @@ static inline float soft_weight(float x, float sigma)
  *   e     = acc_angle - angle
  *   angle += (1 - alpha) * w * e                (P: keo goc ve accel)
  *   bias  -= Ki * w * e * dt_acc                (I: hoc bias gyro)
- * kp = (1 - alpha) / dt_acc [1/s]; Ki = CF_BIAS_KI_GAIN * (kp/2)^2 -> vong
+ * kp = (1 - alpha) / dt_acc [1/s]; Ki = bias_ki_gain * (kp/2)^2 -> vong
  * goc-bias tat dan toi han (zeta = 1) khi gain = 1. Ki tu thay doi theo alpha
  * (ground/flight, chinh tu PC) nen khong can them tham so rieng.
  * w = trong so tin cay accel [0..1] (thay cho gate cat cung). */
@@ -214,7 +217,7 @@ static float CF_CorrectSoft(ComplementaryFilter_t *f, float acc_angle, float alp
 
     if (learn_bias && (w >= CF_BIAS_LEARN_MIN_WEIGHT))
     {
-        const float ki = CF_BIAS_KI_GAIN * 0.25f * kp * kp;
+        const float ki = g_filter_tuning.bias_ki_gain * 0.25f * kp * kp;
         f->bias -= ki * w * e * dt_acc;
         f->bias = (f->bias >  CF_BIAS_MAX_RAD_S) ?  CF_BIAS_MAX_RAD_S :
                   (f->bias < -CF_BIAS_MAX_RAD_S) ? -CF_BIAS_MAX_RAD_S : f->bias;
@@ -416,10 +419,30 @@ uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *t
     t.accel_cutoff_hz = clamp_range_f(t.accel_cutoff_hz, FILTER_ACCEL_CUTOFF_MIN_HZ, FILTER_ACCEL_CUTOFF_MAX_HZ);
     t.cf_alpha_ground = clamp_range_f(t.cf_alpha_ground, FILTER_CF_ALPHA_MIN, FILTER_CF_ALPHA_MAX);
     t.cf_alpha_flight = clamp_range_f(t.cf_alpha_flight, FILTER_CF_ALPHA_MIN, FILTER_CF_ALPHA_MAX);
+    /* Uoc luong goc: sigma > 0 (chia), alpha settle < 1 */
+    const float deg = (float)M_PI / 180.0f;
+    t.norm_sigma_m_s2     = clamp_range_f(t.norm_sigma_m_s2, 0.05f, 5.0f);
+    t.rate_sigma_rad_s    = clamp_range_f(t.rate_sigma_rad_s, 5.0f * deg, 1000.0f * deg);
+    t.angle_sigma_rad     = clamp_range_f(t.angle_sigma_rad, 1.0f * deg, 90.0f * deg);
+    t.flight_thrust_ratio = clamp_range_f(t.flight_thrust_ratio, 0.1f, 1.2f);
+    t.settle_alpha        = clamp_range_f(t.settle_alpha, 0.5f, 0.9999f);
+    t.settle_done_err_rad = clamp_range_f(t.settle_done_err_rad, 0.1f * deg, 10.0f * deg);
+    if (t.settle_done_ticks > (uint16_t)(5U * ACCEL_UPDATE_HZ))
+        t.settle_done_ticks = (uint16_t)(5U * ACCEL_UPDATE_HZ);
+    if (t.settle_max_ticks > (uint16_t)(10U * ACCEL_UPDATE_HZ))
+        t.settle_max_ticks = (uint16_t)(10U * ACCEL_UPDATE_HZ);
+    t.bias_ki_gain        = clamp_range_f(t.bias_ki_gain, 0.0f, 10.0f);
+    t.angle_deadband_rad  = clamp_range_f(t.angle_deadband_rad, 0.0f, 5.0f * deg);
 
     g_filter_tuning = t;
     g_filter_tuning_received = 1U;
     Controller_ApplyFilterCoefficients(sys);
+    if (t.bias_enable == 0U)
+    {
+        /* Tat hoc bias -> bo luon bias da hoc (khong de gia tri cu tru vao gyro) */
+        sys->estimator.phi.bias = 0.0f;
+        sys->estimator.theta.bias = 0.0f;
+    }
     return 1U;
 }
 
@@ -455,6 +478,36 @@ float Controller_GetKF(void)
 uint8_t Controller_KFReceived(void)
 {
     return g_kf_received;
+}
+
+/* ---------------- Torque feedforward roll/pitch ----------------
+ * Static de giu qua reset sensor (memset sys), ve 0 khi tat nguon. */
+static float g_torque_ff_x = 0.0f;
+static float g_torque_ff_y = 0.0f;
+
+uint8_t Controller_SetTorqueFF(float tau_x, float tau_y)
+{
+    /* So sanh dang !(a <= b) de chan ca NaN */
+    if (!(fabsf(tau_x) <= TORQUE_FF_MAX_NM) || !(fabsf(tau_y) <= TORQUE_FF_MAX_NM))
+        return 0U;
+    g_torque_ff_x = tau_x;
+    g_torque_ff_y = tau_y;
+    return 1U;
+}
+
+void Controller_ComputeTorqueTotal(ControlSystem_t *sys, float thrust)
+{
+    ControlSignals_t *sig = &sys->signals;
+    float ratio = thrust / (DRONE_MASS * GRAVITY);
+    ratio = clampf(ratio, 0.0f, TORQUE_FF_THRUST_RATIO_MAX);
+
+    sig->torque_ff.tau_x = g_torque_ff_x * ratio;
+    sig->torque_ff.tau_y = g_torque_ff_y * ratio;
+    sig->torque_ff.tau_z = 0.0f;
+
+    sig->torque_total.tau_x = sig->torque_pid.tau_x + sig->torque_ff.tau_x;
+    sig->torque_total.tau_y = sig->torque_pid.tau_y + sig->torque_ff.tau_y;
+    sig->torque_total.tau_z = sig->torque_pid.tau_z;
 }
 
 static float LPF_SecondOrder_Update(SecondOrderLPF_t *f, float input)
@@ -959,14 +1012,15 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         float ax = state->accel_body.x;
         float ay = state->accel_body.y;
         float az = state->accel_body.z;
+        const FilterTuning_t *ft = &g_filter_tuning;
         float thrust = state->total_thrust;
-        if ((thrust - DRONE_MASS * GRAVITY)/DRONE_MASS > 0.0f)
+        if ((ft->thrust_az_comp != 0U) && ((thrust - DRONE_MASS * GRAVITY)/DRONE_MASS > 0.0f))
         {
             az -= (thrust - DRONE_MASS * GRAVITY) / DRONE_MASS;  // compensate for thrust in Z direction
         }
 
         const uint8_t in_flight =
-            (thrust > ACCEL_CF_FLIGHT_THRUST_RATIO * DRONE_MASS * GRAVITY);
+            (thrust > ft->flight_thrust_ratio * DRONE_MASS * GRAVITY);
         const float accel_norm = sqrtf(ax*ax + ay*ay + az*az);
         const float g_ref = (state->gravity_est > 0.1f) ? state->gravity_est : GRAVITY;
         const float dt_acc = 1.0f / (float)ACCEL_UPDATE_HZ;
@@ -980,13 +1034,13 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         const float q = state->omega_body.y;
         const float r = state->omega_body.z;
         const float w_common =
-            soft_weight(accel_norm - g_ref, ACCEL_CF_NORM_SIGMA_M_S2) *
-            soft_weight(sqrtf(p*p + q*q + r*r), ACCEL_CF_RATE_SIGMA_RAD_S);
+            soft_weight(accel_norm - g_ref, ft->norm_sigma_m_s2) *
+            soft_weight(sqrtf(p*p + q*q + r*r), ft->rate_sigma_rad_s);
 
         /* Trong so rieng tung truc: lech goc accel - goc gyro (chi khi bay) */
         float w_phi = w_common;
         float w_theta = w_common;
-        if (in_flight && (g_filter_tuning.accel_in_flight == 0U))
+        if (in_flight && (ft->accel_in_flight == 0U))
         {
             /* Bay chi bang gyro (chinh tu PC). Truoc day w ~ 0 khi bay chi do
              * tinh co: bu z dung thrust lenh (KF sai) -> |a| lech g. */
@@ -995,8 +1049,15 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         }
         else if (in_flight)
         {
-            w_phi   *= soft_weight(wrap_pi(phi_acc - estimator->phi.angle), ACCEL_CF_ANGLE_SIGMA_RAD);
-            w_theta *= soft_weight(wrap_pi(theta_acc - estimator->theta.angle), ACCEL_CF_ANGLE_SIGMA_RAD);
+            w_phi   *= soft_weight(wrap_pi(phi_acc - estimator->phi.angle), ft->angle_sigma_rad);
+            w_theta *= soft_weight(wrap_pi(theta_acc - estimator->theta.angle), ft->angle_sigma_rad);
+        }
+
+        /* Tat hoc bias (chinh tu PC): bias = 0, gyro chi tru offset tinh luc reset */
+        if (ft->bias_enable == 0U)
+        {
+            estimator->phi.bias = 0.0f;
+            estimator->theta.bias = 0.0f;
         }
 
         const float p_c = p - estimator->phi.bias;
@@ -1025,25 +1086,25 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         if ((in_flight == 0U) && (estimator->settle_active != 0U))
         {
             settling = 1U;
-            if (stationary && (fabsf(e_phi) < CF_SETTLE_DONE_ERR_RAD) &&
-                (fabsf(e_theta) < CF_SETTLE_DONE_ERR_RAD))
+            if (stationary && (fabsf(e_phi) < ft->settle_done_err_rad) &&
+                (fabsf(e_theta) < ft->settle_done_err_rad))
                 estimator->settle_ok_ticks++;
             else
                 estimator->settle_ok_ticks = 0U;
 
-            if ((estimator->settle_ok_ticks >= CF_SETTLE_DONE_TICKS) ||
-                (++estimator->settle_ticks >= CF_SETTLE_MAX_TICKS))
+            if ((estimator->settle_ok_ticks >= ft->settle_done_ticks) ||
+                (++estimator->settle_ticks >= ft->settle_max_ticks))
                 estimator->settle_active = 0U;
         }
 
         /* Settle chi dung alpha nhanh khi dung yen (dang nay/rung thi accel sai) */
-        const float alpha_ground_phi   = (settling && stationary) ? CF_SETTLE_ALPHA : estimator->phi.alpha;
-        const float alpha_ground_theta = (settling && stationary) ? CF_SETTLE_ALPHA : estimator->theta.alpha;
-        const float alpha_phi   = in_flight ? g_filter_tuning.cf_alpha_flight : alpha_ground_phi;
-        const float alpha_theta = in_flight ? g_filter_tuning.cf_alpha_flight : alpha_ground_theta;
+        const float alpha_ground_phi   = (settling && stationary) ? ft->settle_alpha : estimator->phi.alpha;
+        const float alpha_ground_theta = (settling && stationary) ? ft->settle_alpha : estimator->theta.alpha;
+        const float alpha_phi   = in_flight ? ft->cf_alpha_flight : alpha_ground_phi;
+        const float alpha_theta = in_flight ? ft->cf_alpha_flight : alpha_ground_theta;
 
-        const uint8_t learn_bias = stationary && (settling == 0U) &&
-            ((in_flight == 0U) || (CF_BIAS_LEARN_IN_FLIGHT != 0U));
+        const uint8_t learn_bias = (ft->bias_enable != 0U) && stationary && (settling == 0U) &&
+            ((in_flight == 0U) || (ft->bias_learn_in_flight != 0U));
         const uint8_t learn_phi   = learn_bias && (fabsf(e_phi)   < CF_BIAS_LEARN_MAX_ERR_RAD);
         const uint8_t learn_theta = learn_bias && (fabsf(e_theta) < CF_BIAS_LEARN_MAX_ERR_RAD);
 
@@ -1302,7 +1363,7 @@ void Controller_Angle_Loop(AngleController_t *actrl,DroneState_t *state,
     float err_roll  = angle_sp->roll  - state->euler.x;
     float err_pitch = angle_sp->pitch - state->euler.y;
 
-    const float DB = 0.0f*M_PI/180.0f;  // Deadband of 0.3 degrees in radians
+    const float DB = g_filter_tuning.angle_deadband_rad;  /* chinh tu PC, mac dinh 0 */
 
     // ===== ROLL =====
     if (fabsf(err_roll) > DB)

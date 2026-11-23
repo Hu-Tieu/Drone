@@ -5,6 +5,8 @@
 #include "IMU/imu.h"
 #include "IMU/accel_offset.h"
 #include "Receiver/receiver.h"
+#include "GPS/gps.h"
+#include "gps_nav.h"
 #include "system_mode.h"
 /* =========================================================
  * Quadcopter Physical Parameters
@@ -14,7 +16,7 @@
 #define ARM_LENGTH              0.215f      // Distance from CoG to each motor (m)
 
 /* ================= Mass & Gravity ================= */
-#define DRONE_MASS              1.245f      // kg
+#define DRONE_MASS              1.58f       // kg
 #define GRAVITY                 9.807f      // m/s^2
 
 /* ================= Inertia Matrix (kg·m^2) ================= */
@@ -44,6 +46,9 @@
 
 /* ================= Battery Protection ================= */
 #define VBAT_MIN                10.5f        // Avoid division by zero
+/* Duoi nguong nay: cam ARM (giu SAFETY). Tre de khong nhay trang thai quanh nguong. */
+#define VBAT_ARM_MIN            10.9f
+#define VBAT_ARM_HYST           0.1f
 
 /* ================= Motor Inverse Model ================= */
 #define A_COEFF                 4.715248338627949e-06
@@ -86,9 +91,9 @@ typedef struct {
     IMU_Data_t imu;
     Baro_Data_t baro;
     IBUS_ChannelData ibus;
+    GPS_Data_t gps;
 
     float battery;
-    float motor_rpm;
     long  distance;
 
 } DroneSensor_t;
@@ -453,6 +458,7 @@ typedef struct ControlSystem_t {
     AttitudeEstimator_t estimator;
     Vec3f_t attitude;     // roll pitch yaw (deg)
     Vec3f_t rates;        // p q r (deg/s)
+    GpsNav_t gps_nav;     // tinh trang GPS + home + vi tri N/E (gps_nav.h)
 
     /* === Controllers === */
     AngleController_t angle_ctrl;
@@ -512,11 +518,53 @@ typedef struct {
     /* 0 = khi bay chi dung gyro (w accel = 0), 1 = dung accel voi cf_alpha_flight.
      * Hover: accel do luc day doc truc body -> khong thay nghieng that. */
     uint8_t accel_in_flight;
+
+    /* ---- Uoc luong goc (Estimator_Angle), chinh online cung goi 'LF' ----
+     * Trong so tin accel w = w_norm * w_rate (* w_angle khi bay), Gauss mem */
+    float norm_sigma_m_s2;      /* w_norm : sigma cua | |a| - g | */
+    float rate_sigma_rad_s;     /* w_rate : sigma cua |omega| */
+    float angle_sigma_rad;      /* w_angle: sigma cua |goc accel - goc CF| (khi bay) */
+    float flight_thrust_ratio;  /* thrust > ratio * m g -> CF coi la dang bay */
+    uint8_t thrust_az_comp;     /* 1 = tru (T - mg)/m khoi az khi T > mg */
+    /* Settle sau tiep dat: alpha nhanh keo goc ve accel */
+    float settle_alpha;
+    float settle_done_err_rad;  /* |e| < nguong lien tuc settle_done_ticks -> xong */
+    uint16_t settle_done_ticks; /* don vi: lan correct accel (ACCEL_UPDATE_HZ) */
+    uint16_t settle_max_ticks;  /* 0 = tat settle */
+    /* Hoc bias gyro online (thanh phan I cua CF) */
+    uint8_t bias_enable;        /* 0 = tat han, bias giu = 0 */
+    uint8_t bias_learn_in_flight;
+    float bias_ki_gain;         /* Ki = gain * (kp/2)^2 */
+    /* Vong angle: |sai so| <= deadband -> rate_sp = 0, xoa I */
+    float angle_deadband_rad;
 } FilterTuning_t;
 
 /* values[5] cua goi RX_FILTER_TUNING_MAGIC */
 #define FILTER_FLAG_ACCEL_IN_FLIGHT     0x0001U
 #define FILTER_ACCEL_IN_FLIGHT_DEFAULT  0U
+
+/* values[6] = FILTER_EXT_MARKER -> values[7..17] la tham so uoc luong goc
+ * (rf24.h). PC cu khong gui marker -> giu nguyen gia tri hien tai. */
+#define FILTER_EXT_MARKER               0x4145U   /* 'AE' */
+/* values[15] (flags uoc luong goc) */
+#define FILTER_EXT_FLAG_BIAS_ENABLE     0x0001U
+#define FILTER_EXT_FLAG_BIAS_IN_FLIGHT  0x0002U
+#define FILTER_EXT_FLAG_THRUST_AZ_COMP  0x0004U
+
+/* Mac dinh uoc luong goc (= gia tri hang so truoc day, rieng bias: TAT) */
+#define ANGLE_EST_NORM_SIGMA_DEFAULT        0.5f    /* m/s^2 */
+#define ANGLE_EST_RATE_SIGMA_DEFAULT        1.0f    /* rad/s (~57 deg/s) */
+#define ANGLE_EST_ANGLE_SIGMA_DEFAULT       (10.0f * (float)M_PI / 180.0f)
+#define ANGLE_EST_FLIGHT_RATIO_DEFAULT      0.5f
+#define ANGLE_EST_THRUST_AZ_COMP_DEFAULT    1U
+#define ANGLE_EST_SETTLE_ALPHA_DEFAULT      0.95f
+#define ANGLE_EST_SETTLE_ERR_DEFAULT        (1.0f * (float)M_PI / 180.0f)
+#define ANGLE_EST_SETTLE_DONE_MS_DEFAULT    250U
+#define ANGLE_EST_SETTLE_MAX_MS_DEFAULT     2000U
+#define ANGLE_EST_BIAS_ENABLE_DEFAULT       0U      /* tam tat hoc bias */
+#define ANGLE_EST_BIAS_IN_FLIGHT_DEFAULT    0U
+#define ANGLE_EST_BIAS_KI_GAIN_DEFAULT      1.0f
+#define ANGLE_EST_DEADBAND_DEFAULT          0.0f    /* rad */
 
 #define FILTER_GYRO_CUTOFF_HZ_DEFAULT   30.0f
 #define FILTER_ACCEL_CUTOFF_HZ_DEFAULT  5.0f
@@ -539,6 +587,20 @@ uint8_t Controller_SetKF(float kf);
 float   Controller_GetKF(void);
 /* 1 = da nhan KF tu PC tu luc khoi dong */
 uint8_t Controller_KFReceived(void);
+
+/* Torque feedforward roll/pitch [N*m] tu PC: bu torque lech co dinh (trong tam
+ * lech, luc day motor khong deu) de luc cat canh khong phai cho I tich luy.
+ * Gia tri la torque can o hover (thrust = m*g); mixer nhan
+ * ff * clamp(thrust / (m*g), 0, TORQUE_FF_THRUST_RATIO_MAX) vi torque do trong
+ * tam lech = thrust * do lech -> tang dan theo ga, = 0 khi motor tat.
+ * Giu qua reset sensor, ve 0 khi tat nguon. */
+#define TORQUE_FF_MAX_NM            0.3f
+#define TORQUE_FF_THRUST_RATIO_MAX  1.5f
+/* 1 = hop le va da ap dung, 0 = NaN / vuot +-TORQUE_FF_MAX_NM -> giu cu */
+uint8_t Controller_SetTorqueFF(float tau_x, float tau_y);
+/* torque_ff = ff * ti le thrust, torque_total = torque_pid + torque_ff.
+ * thrust = luc day dua vao mixer [N]. Goi sau Controller_Rate_Loop. */
+void Controller_ComputeTorqueTotal(ControlSystem_t *sys, float thrust);
 
 void Controller_ApplyAccelCalibration(ControlSystem_t *sys, const float offset_m_s2[3],
                                       float trim_roll_rad, float trim_pitch_rad,

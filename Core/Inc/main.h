@@ -53,16 +53,18 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-
+/* Dua 4 kenh TIM2 ve CCR_MIN bang thanh ghi (khong dung HAL / RAM co the hong).
+ * Goi trong HardFault / Error_Handler: timer PWM van chay khi CPU treo nen
+ * neu khong tat, motor giu toc do cuoi mai mai. */
+void Safety_StopMotorsRaw(void);
+/* Nap lai watchdog doc lap (IWDG) */
+void Safety_KickWatchdog(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define ENCODER_MOTOR_Pin GPIO_PIN_1
-#define ENCODER_MOTOR_GPIO_Port GPIOA
-#define USART_TX_Pin GPIO_PIN_2
-#define USART_TX_GPIO_Port GPIOA
-#define USART_RX_Pin GPIO_PIN_3
-#define USART_RX_GPIO_Port GPIOA
+#define USER_BUTTON_Pin GPIO_PIN_13
+#define USER_BUTTON_GPIO_Port GPIOC
+#define USER_BUTTON_EXTI_IRQn EXTI15_10_IRQn
 #define V_BAT_Pin GPIO_PIN_4
 #define V_BAT_GPIO_Port GPIOA
 #define RF24_CLK_Pin GPIO_PIN_5
@@ -97,9 +99,6 @@ void Error_Handler(void);
 #define RF24_IRQ_Pin GPIO_PIN_8
 #define RF24_IRQ_GPIO_Port GPIOB
 #define RF24_IRQ_EXTI_IRQn EXTI9_5_IRQn
-#define USER_BUTTON_Pin GPIO_PIN_13
-#define USER_BUTTON_GPIO_Port GPIOC
-#define USER_BUTTON_EXTI_IRQn EXTI15_10_IRQn
 #define MOTOR_2_Pin GPIO_PIN_9
 #define MOTOR_2_GPIO_Port GPIOB
 

@@ -70,12 +70,11 @@ static void Scheduler_SetFlagWithTimestamp(system_flag_t flag)
         return;
     }
 
-    if ((g_flag.system & flag) != 0U)
-    {
-        return;
-    }
-
+    /* TIM6 (prio 1) co the bi ngat prio 0 chen giua doc-sua-ghi -> khoa ngat */
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
     g_flag.system |= flag;
+    __set_PRIMASK(primask);
 }
 
 /* Task handlers and Scheduler_RunTasks are implemented in
@@ -148,7 +147,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     if (++div_gyro>= DIV_GYRO_UPDATE)
     {
         div_gyro = 0;
-        Scheduler_SetFlagWithTimestamp(FLAG_GYRO_READ_REQ);
+        Scheduler_GyroReadFromISR();   /* phat lenh doc IMU ngay trong ngat */
     }
     lower_phase_tick = scheduler_phase_us_to_tick_offset(g_phase_lower_us, DIV_LOWER_LOOP);
 
@@ -156,23 +155,6 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     if ((tick % DIV_LOWER_LOOP) == lower_phase_tick)
     {
         Scheduler_SetFlagWithTimestamp(FLAG_LOWER_LOOP);
-    }
-}
-
-/* ================= RPM FLAGS ================= */
-void HAL_TIM_IC_CaptureHalfCpltCallback(TIM_HandleTypeDef *htim)
-{
-    if (htim->Instance == TIM5)
-    {
-        Scheduler_SetFlagWithTimestamp(FLAG_RPM_HALF);
-    }
-}
-
-void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
-{
-    if (htim->Instance == TIM5)
-    {
-        Scheduler_SetFlagWithTimestamp(FLAG_RPM_FULL);
     }
 }
 

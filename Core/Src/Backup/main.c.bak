@@ -30,12 +30,16 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "stdio.h"
+#include "string.h"
 #include "controller_scheduler.h"
+#include "controller_scheduler_tasks.h"
 #include "controller_main.h"
 #include "IMU/imu.h"
+#include "IMU/accel_offset.h"
 #include "PWM/PWM.h"
 #include "RF24/rf24.h"
 #include "TOF/tof.h"
+#include "TOF/custom_ranging_sensor.h"
 #include "Battery/battery.h"
 #include "Receiver/receiver.h"
 /* USER CODE END Includes */
@@ -46,6 +50,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
 
 /* USER CODE END PD */
 
@@ -69,6 +74,110 @@ int _write(int file, char *ptr, int len);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 ControlSystem_t sys = {0} ;
+
+static float retained_pid_rate[3][3];
+static float retained_pid_angle[3][3];
+static float retained_pid_position[3][3];
+static float retained_pid_velocity[3][3];
+
+static void reset_sensor_and_control_state(void)
+{
+  HAL_StatusTypeDef imu_status;
+  HAL_StatusTypeDef adc_status;
+  int32_t tof_status = BSP_ERROR_NONE;
+
+  PID_t *retained_rate_pids[3] = { &sys.rate_ctrl.p, &sys.rate_ctrl.q, &sys.rate_ctrl.r };
+  PID_t *retained_angle_pids[3] = { &sys.angle_ctrl.roll, &sys.angle_ctrl.pitch, &sys.angle_ctrl.yaw };
+  PID_t *retained_position_pids[3] = { &sys.position_ctrl.x, &sys.position_ctrl.y, &sys.position_ctrl.z };
+  PID_t *retained_velocity_pids[3] = { &sys.velocity_ctrl.vx, &sys.velocity_ctrl.vy, &sys.velocity_ctrl.vz };
+
+  for (uint8_t axis = 0U; axis < 3U; axis++)
+  {
+    retained_pid_rate[axis][0] = retained_rate_pids[axis]->kp;
+    retained_pid_rate[axis][1] = retained_rate_pids[axis]->ki;
+    retained_pid_rate[axis][2] = retained_rate_pids[axis]->kd;
+    retained_pid_angle[axis][0] = retained_angle_pids[axis]->kp;
+    retained_pid_angle[axis][1] = retained_angle_pids[axis]->ki;
+    retained_pid_angle[axis][2] = retained_angle_pids[axis]->kd;
+    retained_pid_position[axis][0] = retained_position_pids[axis]->kp;
+    retained_pid_position[axis][1] = retained_position_pids[axis]->ki;
+    retained_pid_position[axis][2] = retained_position_pids[axis]->kd;
+    retained_pid_velocity[axis][0] = retained_velocity_pids[axis]->kp;
+    retained_pid_velocity[axis][1] = retained_velocity_pids[axis]->ki;
+    retained_pid_velocity[axis][2] = retained_velocity_pids[axis]->kd;
+  }
+
+  Scheduler_ForceSafetyMode(0U);
+  ESC_Force(&sys.signals.u_esc);
+  ESC_Output(&sys.signals.u_esc);
+  /* Tang bo dem reset + chot nguon (PC / USER button) -> PC thay qua telemetry */
+  Scheduler_CommitSensorReset();
+
+  if (HAL_TIM_Base_Stop_IT(&htim6) != HAL_OK)
+  {
+    printf("[RESET] Failed to stop scheduler timer\r\n");
+    return;
+  }
+  memset(&sys, 0, sizeof(sys));
+  /* Bat PC gui lai offset accel sau reset, truoc khi cho phep FLIGHT */
+  AccelOffset_Invalidate();
+  ESC_Force(&sys.signals.u_esc);
+  ESC_Output(&sys.signals.u_esc);
+
+  imu_status = IMU_Reinitialize(&sys.sensor.imu);
+  adc_status = ADC_Reinitialize();
+
+  rpm_last_capture = HAL_GetTick();
+  if (imu_status == HAL_OK)
+  {
+    Controller_Init(&sys);
+
+    PID_t *restored_rate_pids[3] = { &sys.rate_ctrl.p, &sys.rate_ctrl.q, &sys.rate_ctrl.r };
+    PID_t *restored_angle_pids[3] = { &sys.angle_ctrl.roll, &sys.angle_ctrl.pitch, &sys.angle_ctrl.yaw };
+    PID_t *restored_position_pids[3] = { &sys.position_ctrl.x, &sys.position_ctrl.y, &sys.position_ctrl.z };
+    PID_t *restored_velocity_pids[3] = { &sys.velocity_ctrl.vx, &sys.velocity_ctrl.vy, &sys.velocity_ctrl.vz };
+
+    for (uint8_t axis = 0U; axis < 3U; axis++)
+    {
+      restored_rate_pids[axis]->kp = retained_pid_rate[axis][0];
+      restored_rate_pids[axis]->ki = retained_pid_rate[axis][1];
+      restored_rate_pids[axis]->kd = retained_pid_rate[axis][2];
+      restored_angle_pids[axis]->kp = retained_pid_angle[axis][0];
+      restored_angle_pids[axis]->ki = retained_pid_angle[axis][1];
+      restored_angle_pids[axis]->kd = retained_pid_angle[axis][2];
+      restored_position_pids[axis]->kp = retained_pid_position[axis][0];
+      restored_position_pids[axis]->ki = retained_pid_position[axis][1];
+      restored_position_pids[axis]->kd = retained_pid_position[axis][2];
+      restored_velocity_pids[axis]->kp = retained_pid_velocity[axis][0];
+      restored_velocity_pids[axis]->ki = retained_pid_velocity[axis][1];
+      restored_velocity_pids[axis]->kd = retained_pid_velocity[axis][2];
+    }
+  }
+
+  /* ToF is not required by the flight-control loops; it must not block re-arming. */
+  Scheduler_ForceSafetyMode((imu_status == HAL_OK) &&
+                            (adc_status == HAL_OK));
+  NRF24_BindControlSystem(&sys);
+  /* Lenh reset den qua ACK payload giua burst TX: don sach nRF24 de telemetry
+   * chay lai ngay (khong thi chan IRQ ket LOW, mat telemetry). */
+  NRF24_ResetLink();
+
+  if (imu_status != HAL_OK)
+    printf("[RESET] IMU reinitialization failed: %d\r\n", (int)imu_status);
+  if (adc_status != HAL_OK)
+    printf("[RESET] ADC reinitialization failed: %d\r\n", (int)adc_status);
+  if (tof_status != BSP_ERROR_NONE)
+    printf("[RESET] ToF reinitialization failed: %ld\r\n", (long)tof_status);
+
+  __disable_irq();
+  g_flag.system &= (FLAG_VL53CX_IRQ);
+  __enable_irq();
+
+  if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
+  {
+    printf("[RESET] Failed to restart scheduler timer\r\n");
+  }
+}
 /* USER CODE END 0 */
 
 /**
@@ -92,6 +201,7 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  Scheduler_CaptureBootReason();   /* nguon / nut RESET / software / watchdog */
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -106,21 +216,23 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   MX_DMA_Init();
   MX_ADC1_Init();
   MX_TIM2_Init();
-  MX_TIM5_Init();
   MX_I2C3_Init();
   MX_SPI1_Init();
   MX_TIM6_Init();
   MX_TIM8_Init();
-  MX_USART2_UART_Init();
   MX_FMPI2C1_Init();
   MX_UART5_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  Receiver_HandleTypeDef receiver;
-  uint32_t rpm_last_capture = 0;
+  /* receiver and rpm_last_capture are now module-level globals */
+  PWM_Init();   /* Xuat 1000us cho ESC ngay lap tuc, truoc khi calib IMU (mat thoi gian) */
   IMU_Init();
-  PWM_Init();
-  TOF_Init();
-  Receiver_Init(&receiver, &huart5);
+  Calib_Accel(&sys.sensor.imu);
+  if (tof_enabled)
+  {
+    TOF_Init();
+  }
+  Receiver_Init(&g_receiver, &huart5);
   ADC_Init();
   NRF24_Init();
   NRF24_BindControlSystem(&sys);
@@ -130,154 +242,28 @@ DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-while (1)
-{
-        static uint32_t pending_flags = 0U;
 
-    /* ===== Atomic snapshot ===== */
+
+  while (1) {
+    static uint32_t pending_flags = 0U;
     __disable_irq();
-        pending_flags |= g_flag.system;
-        g_flag.system = 0U;
+    pending_flags |= g_flag.system;
+    g_flag.system &= ~pending_flags;
     __enable_irq();
 
-    if (pending_flags == 0U)
-        {
-        continue;
-        }
-
-    /* ===================== RF24 IRQ ===================== */
-    if ((pending_flags & FLAG_RF24_IRQ) != 0U)
+    if ((pending_flags & FLAG_SENSOR_RESET) != 0U)
     {
-    pending_flags &= ~FLAG_RF24_IRQ;
-    Scheduler_ReportTaskDelayAndClear(FLAG_RF24_IRQ);
-        NRF24_IRQHandler();
+      pending_flags = 0U;
+      reset_sensor_and_control_state();
+      continue;
     }
 
-    /* ===================== VBAT UPDATE ===================== */
-    if ((pending_flags & FLAG_VBAT_HALF_UPDATE) != 0U)
+    if (pending_flags != 0U)
     {
-    pending_flags &= ~FLAG_VBAT_HALF_UPDATE;
-    Scheduler_ReportTaskDelayAndClear(FLAG_VBAT_HALF_UPDATE);
-        ADC_GetVbat(&sys.sensor.battery, ADC_CHANNEL_VBAT_HALF);
+      SchedulerContext_t sched_ctx = { .sys = &sys };
+      Scheduler_RunTasks(&pending_flags, &sched_ctx);
     }
-
-    if ((pending_flags & FLAG_VBAT_FULL_UPDATE) != 0U)
-    {
-    pending_flags &= ~FLAG_VBAT_FULL_UPDATE;
-    Scheduler_ReportTaskDelayAndClear(FLAG_VBAT_FULL_UPDATE);
-        ADC_GetVbat(&sys.sensor.battery, ADC_CHANNEL_VBAT_FULL);
-    }
-
-    if ((pending_flags & FLAG_GYRO_UPDATE) != 0U)
-    {
-    pending_flags &= ~FLAG_GYRO_UPDATE;
-    Scheduler_ReportTaskDelayAndClear(FLAG_GYRO_UPDATE);
-        Read_Gyro(&sys.sensor.imu);
-        Estimator_GyroUpdate(&sys.sensor, &sys.state, &sys.estimator, &sys.gyro_lpf);
-    }
-    
-    /* ============================================================
-     *                      RATE LOOP 400Hz
-     * ============================================================ */
-        if ((pending_flags & FLAG_RATE_LOOP) != 0U)
-    {
-        pending_flags &= ~FLAG_RATE_LOOP;
-        Scheduler_ReportTaskDelayAndClear(FLAG_RATE_LOOP);
-        Controller_Rate_Loop(&sys.rate_ctrl, &sys.state, &sys.signals.torque_pid, &sys.signals.rate_sp);
-        Motor_Mixer(&sys.signals.torque_pid,
-                    sys.signals.thrust_sp,
-                    &sys.signals.motor_desired);
-        Motor_Inverse_Model(&sys.signals.motor_desired,
-                            &sys.signals.u_esc,
-                            sys.sensor.battery);
-        if (sys.sensor.ibus.channel[4] == 0.0f)
-        {
-            // safety mode
-            sys.signals.u_esc.w_fl = sys.sensor.ibus.channel[2];
-            sys.signals.u_esc.w_fr = sys.sensor.ibus.channel[2];
-            sys.signals.u_esc.w_bl = sys.sensor.ibus.channel[2];
-            sys.signals.u_esc.w_br = sys.sensor.ibus.channel[2];
-
-            ESC_Output(&sys.signals.u_esc);
-        
-        }
-        else if (sys.sensor.ibus.channel[5] == 1.0f)
-        {
-            // normal output
-            ESC_Output(&sys.signals.u_esc);
-        }
- 
-        NRF24_Send();
-    }
-
-    /* ============================================================
-     *                      RPM FEEDBACK
-     * ============================================================ */
-        if ((pending_flags & FLAG_RPM_HALF) != 0U)
-        {
-        pending_flags &= ~FLAG_RPM_HALF;
-        Scheduler_ReportTaskDelayAndClear(FLAG_RPM_HALF);
-        Motor_RPM_Update_Half(&sys.sensor.motor_rpm);
-        rpm_last_capture = HAL_GetTick();
-        }
-
-        if ((pending_flags & FLAG_RPM_FULL) != 0U)
-        {
-        pending_flags &= ~FLAG_RPM_FULL;
-        Scheduler_ReportTaskDelayAndClear(FLAG_RPM_FULL);
-        Motor_RPM_Update_Full(&sys.sensor.motor_rpm);
-        rpm_last_capture = HAL_GetTick();
-        }
-    /* ============================================================
-     *                      ANGLE LOOP 200Hz
-     * ============================================================ */
-        if ((pending_flags & FLAG_ANGLE_LOOP) != 0U)
-    {
-        pending_flags &= ~FLAG_ANGLE_LOOP;
-        Scheduler_ReportTaskDelayAndClear(FLAG_ANGLE_LOOP);
-        /* TODO: angle loop */
-    }
-    /* ============================================================
-     *                      VELOCITY LOOP 100Hz
-     * ============================================================ */
-        if ((pending_flags & FLAG_VELOCITY_LOOP) != 0U)
-    {
-        pending_flags &= ~FLAG_VELOCITY_LOOP;
-        Scheduler_ReportTaskDelayAndClear(FLAG_VELOCITY_LOOP);
-        Read_Barometer(&sys.sensor.baro);
-        Receiver_ProcessIBUS(&receiver, &sys.sensor.ibus);
-        Receiver_Mapping(&sys.sensor, &sys.signals);
-    }
-
-    /* ============================================================
-     *                      POSITION LOOP 25Hz
-     * ============================================================ */
-        if ((pending_flags & FLAG_POSITION_LOOP) != 0U)
-    {
-        pending_flags &= ~FLAG_POSITION_LOOP;
-        Scheduler_ReportTaskDelayAndClear(FLAG_POSITION_LOOP);
-        if (HAL_GetTick() - rpm_last_capture > 400)
-        {
-            sys.sensor.motor_rpm = 0.0f;
-            rpm_last_capture = HAL_GetTick();
-        }
-        Read_Magnetic(&sys.sensor.imu);
-    }
-
-        if ((pending_flags & FLAG_VL53CX_IRQ) != 0U)
-        {
-            pending_flags &= ~FLAG_VL53CX_IRQ;
-            Scheduler_ReportTaskDelayAndClear(FLAG_VL53CX_IRQ);
-            TOF_distance(&tof_last_distance_mm);
-            sys.sensor.distance = tof_last_distance_mm;
-        }
-
-        if ((pending_flags & FLAG_LOWER_LOOP) != 0U)
-        {
-            pending_flags &= ~FLAG_LOWER_LOOP;
-            Scheduler_ReportTaskDelayAndClear(FLAG_LOWER_LOOP);
-        }
-}
+  }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -340,14 +326,100 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+/* Non-blocking UART2 logger: printf enqueues bytes, DMA sends in background. */
+#define UART2_LOG_TX_BUFFER_SIZE 4096U
+
+static uint8_t uart2_log_tx_buf[UART2_LOG_TX_BUFFER_SIZE];
+static volatile uint16_t uart2_log_tx_head = 0U;
+static volatile uint16_t uart2_log_tx_tail = 0U;
+static volatile uint16_t uart2_log_dma_len = 0U;
+static volatile uint8_t uart2_log_dma_busy = 0U;
+
+static void UART2_LogKickDma(void)
+{
+  uint16_t tail;
+  uint16_t head;
+  uint16_t len;
+
+  __disable_irq();
+  if (uart2_log_dma_busy != 0U)
+  {
+    __enable_irq();
+    return;
+  }
+
+  tail = uart2_log_tx_tail;
+  head = uart2_log_tx_head;
+  if (head == tail)
+  {
+    __enable_irq();
+    return;
+  }
+
+  if (head > tail)
+  {
+    len = (uint16_t)(head - tail);
+  }
+  else
+  {
+    len = (uint16_t)(UART2_LOG_TX_BUFFER_SIZE - tail);
+  }
+
+  uart2_log_dma_len = len;
+  uart2_log_dma_busy = 1U;
+  __enable_irq();
+
+  if (HAL_UART_Transmit_DMA(&huart2, &uart2_log_tx_buf[tail], len) != HAL_OK)
+  {
+    __disable_irq();
+    uart2_log_dma_busy = 0U;
+    uart2_log_dma_len = 0U;
+    __enable_irq();
+  }
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART2)
+  {
+    __disable_irq();
+    uart2_log_tx_tail = (uint16_t)((uart2_log_tx_tail + uart2_log_dma_len) % UART2_LOG_TX_BUFFER_SIZE);
+    uart2_log_dma_len = 0U;
+    uart2_log_dma_busy = 0U;
+    __enable_irq();
+
+    UART2_LogKickDma();
+  }
+}
+
 int _write(int file, char *ptr, int len)
 {
-    HAL_UART_Transmit(&huart2,
-                      (uint8_t*)ptr,
-                      len,
-                      HAL_MAX_DELAY);
+  int written = 0;
+  (void)file;
 
-    return len;
+  if ((ptr == NULL) || (len <= 0))
+  {
+    return 0;
+  }
+
+  __disable_irq();
+  while (written < len)
+  {
+    uint16_t next = (uint16_t)((uart2_log_tx_head + 1U) % UART2_LOG_TX_BUFFER_SIZE);
+    if (next == uart2_log_tx_tail)
+    {
+      break;
+    }
+
+    uart2_log_tx_buf[uart2_log_tx_head] = (uint8_t)ptr[written];
+    uart2_log_tx_head = next;
+    written++;
+  }
+  __enable_irq();
+
+  UART2_LogKickDma();
+
+  return written;
 }
 
 /* USER CODE END 4 */

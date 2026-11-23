@@ -32,6 +32,8 @@ extern const int num_scheduler_tasks;
 /* 1 = drone coi nhu con tren dat (thrust thap / chua xac nhan cat canh),
  * thanh phan I cua vong rate/angle dang bi khoa */
 uint8_t Scheduler_IsOnGround(void);
+/* 1 = pin < VBAT_ARM_MIN (co tre), dang cam ARM. Mac dinh 1 khi chua do xong. */
+uint8_t Scheduler_IsVbatLow(void);
 /* Mode hien tai (SAFETY/TEST/IDLE/FLIGHT...) */
 SystemMode_t Scheduler_GetMode(void);
 
@@ -55,6 +57,13 @@ uint8_t Scheduler_FlightTuningReceived(void);
 // Main entry to run all tasks for set flags
 void Scheduler_RunTasks(uint32_t *pending_flags, SchedulerContext_t *ctx);
 void Scheduler_ForceSafetyMode(uint8_t allow_rearm);
+/* Goi tu ngat TIM6 (GYRO_UPDATE_HZ): phat lenh doc IMU bang DMA */
+void Scheduler_GyroReadFromISR(void);
+/* Goi MOI vong main loop: phat hien mau gyro ngung (DMA I2C ket) ->
+ * khoi phuc bus, qua IMU_STALL_CUT_MS thi tat motor + SAFETY. */
+void Scheduler_ImuWatchdog(SchedulerContext_t *ctx);
+/* So lan watchdog IMU da tat motor tu luc boot (Live Expressions) */
+extern volatile uint32_t g_imu_stall_cut_count;
 
 #ifdef __cplusplus
 }

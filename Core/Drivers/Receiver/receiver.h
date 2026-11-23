@@ -28,12 +28,22 @@ typedef struct
  */
 SystemMode_t Receiver_Decode_CH45(const IBUS_ChannelData *ch);
 
+/* Qua thoi gian nay khong co frame iBUS hop le -> khoi dong lai UART5 + DMA */
+#define IBUS_LINK_TIMEOUT_MS   100U
+
 typedef struct
 {
     UART_HandleTypeDef *huart;
 
     uint8_t  dma_buffer[RX_BUFFER_SIZE];
     uint16_t old_pos;
+
+    /* Chan doan (Live Expressions: g_receiver) */
+    uint32_t frames_ok;      /* frame dung header + checksum */
+    uint32_t resync_bytes;   /* byte bi bo khi tim lai header (lech frame / rac) */
+    uint32_t crc_errors;     /* dung header nhung sai checksum */
+    uint32_t restarts;       /* so lan watchdog khoi dong lai UART5 */
+    uint32_t last_frame_tick;/* HAL_GetTick() luc nhan frame hop le cuoi */
 
 } Receiver_HandleTypeDef;
 
@@ -45,5 +55,9 @@ void Receiver_Init(Receiver_HandleTypeDef *hrx,
 
 bool Receiver_ProcessIBUS(Receiver_HandleTypeDef *hrx,
                           IBUS_ChannelData *ch);
+
+/* Goi dinh ky (lower loop): mat frame > IBUS_LINK_TIMEOUT_MS -> khoi dong lai
+ * UART5 + DMA. Tra ve 1 neu link dang tot. */
+uint8_t Receiver_CheckLink(Receiver_HandleTypeDef *hrx);
 
 #endif
