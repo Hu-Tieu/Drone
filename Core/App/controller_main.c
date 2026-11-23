@@ -1422,6 +1422,9 @@ void AltEst_Reset(AltitudeEstimator_t *e)
     e->tof_height = 0.0f;
     e->corr_err = 0.0f;
     e->corr_left_s = 0.0f;
+    e->tof_rej_start_ms = 0U;
+    e->tof_height_ms = 0U;
+    e->reanchor_count = 0U;
 
     e->baro_height = 0.0f;
     e->baro_offset = 0.0f;
@@ -1448,6 +1451,23 @@ static void alt_est_apply(AltitudeEstimator_t *e, float err, float tau, float dt
     /* accel doc cao (+bias) -> h vuot -> err < 0 -> bias tang */
     e->accel_bias -= k3 * err * dt_meas;
     e->accel_bias = clampf(e->accel_bias, -ALT_EST_BIAS_MAX, ALT_EST_BIAS_MAX);
+}
+
+/* Dat lai h theo phep do tin duoc (estimator da troi). Setpoint giu do cao dich cung
+ * luong qua reset_delta -> vong do cao khong bi giat. */
+static void alt_est_reanchor(AltitudeEstimator_t *e, float h_new, uint32_t now)
+{
+    const float jump = h_new - e->h;
+    e->h = h_new;
+    e->v = 0.0f;
+    e->accel_bias = 0.0f;
+    e->corr_left_s = 0.0f;
+    e->baro_offset += jump;
+    e->reset_delta += jump;
+    e->tof_reject_count = 0U;
+    e->tof_rejected = 0U;
+    e->tof_last_ms = now;
+    e->reanchor_count++;
 }
 
 static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, float dt_meas)
@@ -1531,7 +1551,11 @@ void AltEst_Update(ControlSystem_t *sys)
                      * Chi chap nhan muc moi khi cac mau bi loai lien tiep chuyen dong
                      * KHOP van toc uoc luong tu accel. TOF dung yen trong khi drone dang
                      * ha (loi 23/11) -> khong khop -> khong bao gio duoc nhan. */
-                    uint8_t consistent = 0U;
+                    if (e->tof_rejected == 0U)
+                        e->tof_rej_start_ms = now;      /* bat dau chuoi bi loai */
+
+                    uint8_t consistent = 0U;      /* doc TOF khop van toc accel */
+                    uint8_t continuous = 0U;      /* 2 mau TOF lien mach voi nhau */
                     if ((e->tof_reject_count > 0U) && (e->tof_rej_ms != 0U))
                     {
                         const float dts = (float)(now - e->tof_rej_ms) * 0.001f;
@@ -1539,6 +1563,7 @@ void AltEst_Update(ControlSystem_t *sys)
                         {
                             const float slope = (h_tof - e->tof_rej_h) / dts;
                             consistent = (uint8_t)(fabsf(slope - e->v) <= ALT_TOF_SLOPE_TOL_M_S);
+                            continuous = (uint8_t)(fabsf(h_tof - e->tof_rej_h) <= ALT_TOF_STEP_MAX_M);
                         }
                     }
                     e->tof_reject_count = (consistent != 0U)
@@ -1549,7 +1574,7 @@ void AltEst_Update(ControlSystem_t *sys)
 
                     if (e->tof_reject_count > ALT_TOF_JUMP_CONFIRM)
                     {
-                        /* Muc moi: dich h (va setpoint qua reset_delta) -> khong giat */
+                        /* Muc moi khop chuyen dong: dich h, giu v (setpoint dich theo) */
                         const float jump = h_tof - e->h;
                         e->h += jump;
                         e->baro_offset += jump;
@@ -1559,9 +1584,34 @@ void AltEst_Update(ControlSystem_t *sys)
                         e->corr_left_s = 0.0f;
                         e->tof_last_ms = now;
                     }
+                    else if ((continuous != 0U) &&
+                             ((now - e->tof_rej_start_ms) >= ALT_TOF_REANCHOR_MS))
+                    {
+                        /* TOF on dinh nhung bi loai qua lau: chinh v (tu accel) da troi
+                         * nen kiem tra "khop van toc" khong bao gio dat -> neo lai */
+                        alt_est_reanchor(e, h_tof, now);
+                    }
                 }
             }
             e->tof_height = h_tof;
+            e->tof_height_ms = now;
+        }
+    }
+
+    /* ---------- 2b. Kiem tra hop ly ----------
+     * h duoi mat dat / |v| qua lon: estimator hong (accel lech, TOF bi loai lau).
+     * Neo lai theo TOF moi (< 0.3 s) neu co, khong thi baro, khong thi bo khoi tao. */
+    if ((e->initialized != 0U) &&
+        ((e->h < ALT_EST_H_MIN_M) || (fabsf(e->v) > ALT_EST_V_MAX_M_S)))
+    {
+        if ((e->tof_height_ms != 0U) && ((now - e->tof_height_ms) <= 300U))
+            alt_est_reanchor(e, e->tof_height, now);
+        else if (e->baro_offset_valid != 0U)
+            alt_est_reanchor(e, e->baro_height + e->baro_offset, now);
+        else
+        {
+            e->initialized = 0U;          /* mau TOF / baro tiep theo khoi tao lai */
+            e->reanchor_count++;
         }
     }
 

@@ -412,8 +412,9 @@ typedef struct __attribute__((packed))
     uint8_t  alt_flags;     /* TELEM_ALT_* */
     uint8_t  throttle_stick;/* can ga * TELEM_THROTTLE_SCALE */
     uint8_t  ctrl_flags;    /* TELEM_CTRL_* */
+    uint8_t  alt_reanchor;  /* so lan estimator do cao bi neo lai (troi), mod 256 */
 
-    uint8_t  reserved[2];
+    uint8_t  reserved[1];
 
 } Packet4_t;
 

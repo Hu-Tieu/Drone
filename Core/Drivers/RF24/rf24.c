@@ -742,6 +742,7 @@ static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
             ? TELEM_ALT_BLENDING : 0U));
     p->throttle_stick = f32_to_u8_weight(sys->signals.throttle_stick);
     p->ctrl_flags = (uint8_t)((g_rate_angle_pid_received != 0U) ? TELEM_CTRL_PID_RATE_ANGLE_SET : 0U);
+    p->alt_reanchor = e->reanchor_count;
 }
 
 static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)

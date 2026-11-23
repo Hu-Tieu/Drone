@@ -397,6 +397,14 @@ typedef struct {
  * tiep di chuyen DUNG theo van toc uoc luong tu accel: |doc TOF - v| < TOL */
 #define ALT_TOF_SLOPE_TOL_M_S    0.3f
 #define ALT_TOF_JUMP_CONFIRM     3U      /* so cap mau nhat quan de chap nhan muc moi */
+/* TOF bi loai lien tuc lau hon nguong nay ma cac mau van lien mach voi nhau
+ * (buoc nhay giua 2 mau <= ALT_TOF_STEP_MAX_M) -> coi estimator da troi (vd accel
+ * lech do rung) va neo lai theo TOF, v = 0. Tranh khoa TOF vinh vien (loi h = -32 m). */
+#define ALT_TOF_REANCHOR_MS      600U
+#define ALT_TOF_STEP_MAX_M       0.15f
+/* Kiem tra hop ly: h duoi mat dat hoac |v| qua lon -> estimator hong, neo lai */
+#define ALT_EST_H_MIN_M          (-0.5f)
+#define ALT_EST_V_MAX_M_S        4.0f
 
 #define ALT_BARO_READY_TICKS     200U    /* ~2 s o 100 Hz cho LPF baro on dinh */
 #define ALT_BARO_OFFSET_ALPHA    0.01f   /* bam offset baro theo TOF (~1 s) */
@@ -450,6 +458,9 @@ typedef struct {
     uint8_t  tof_rejected;   /* 1 = mau TOF cuoi bi loai (ngoai cong) */
     float    tof_rej_h;      /* [m] mau TOF bi loai truoc do */
     uint32_t tof_rej_ms;
+    uint32_t tof_rej_start_ms; /* bat dau chuoi mau bi loai lien tiep */
+    uint32_t tof_height_ms;  /* thoi diem mau TOF hop le cuoi (ke ca bi loai) */
+    uint8_t  reanchor_count; /* so lan neo lai do estimator troi (mod 256) */
     float    tof_height;     /* [m] mau TOF cuoi (da bu nghieng) */
     /* Phan sua tu mau TOF duoc rai deu den mau sau (khong sua 1 cuc -> thrust
      * khong bi giat theo nhip TOF) */
