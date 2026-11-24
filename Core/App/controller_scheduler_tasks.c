@@ -566,10 +566,13 @@ static void handle_receiver(SchedulerContext_t *ctx) {
         if ((requested_mode == SYSTEM_MODE_FLIGHT) && (AccelOffset_IsValid() == 0U))
             requested_mode = SYSTEM_MODE_SAFETY;
         /* Chua nhan PID Rate+Angle tu PC tu khi khoi dong (vd vua cam lai STM32):
-         * PID mac dinh firmware khong phai bo da tune -> khong cho ARM IDLE / FLIGHT.
-         * Chi chan tu SAFETY; TEST (thu motor) van cho phep. */
-        if ((NRF24_IsRateAnglePidReceived() == 0U) && (mode == SYSTEM_MODE_SAFETY) &&
-            ((requested_mode == SYSTEM_MODE_IDLE) || (requested_mode == SYSTEM_MODE_FLIGHT)))
+         * PID mac dinh firmware = 0 -> cam VAO IDLE / FLIGHT tu BAT KY mode nao
+         * (truoc chi chan tu SAFETY nen gat cong tac qua TEST roi sang IDLE van lot).
+         * Dang o IDLE / FLIGHT roi thi khong cat (khong xay ra vi co chi mat khi MCU
+         * reset, luc do mode da ve SAFETY). TEST (thu motor) van cho phep. */
+        if ((NRF24_IsRateAnglePidReceived() == 0U) &&
+            ((requested_mode == SYSTEM_MODE_IDLE) || (requested_mode == SYSTEM_MODE_FLIGHT)) &&
+            (mode != SYSTEM_MODE_IDLE) && (mode != SYSTEM_MODE_FLIGHT))
             requested_mode = SYSTEM_MODE_SAFETY;
         /* Pin yeu: khong cho ARM bat ky mode nao tu SAFETY. Da ARM roi thi
          * khong cat giua chung (tranh roi khi sut ap luc tai nang). */
