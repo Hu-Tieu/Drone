@@ -1201,10 +1201,16 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         float phi  = state->euler.x;
         float theta = state->euler.y;
 
-        float mx_h = mx * cosf(theta) + mz * sinf(theta);
-        float my_h = mx * sinf(phi) * sinf(theta)
-                    + my * cosf(phi)
-                    - mz * sinf(phi) * cosf(theta);
+        /* Quay vector tu truong ve mat phang ngang (FRD, Euler ZYX):
+         * B_h = Ry(theta) * Rx(phi) * B_body. Cong thuc cu thieu cac so hang
+         * chua phi trong mx_h va tron so hang trong my_h -> sai yaw ~7.5 deg
+         * khi nghieng 20 deg, ~17 deg khi 30 deg (dung khi nam phang). */
+        const float sphi = sinf(phi);
+        const float cphi = cosf(phi);
+        const float sth  = sinf(theta);
+        const float cth  = cosf(theta);
+        float mx_h = mx * cth + my * sphi * sth + mz * cphi * sth;
+        float my_h = my * cphi - mz * sphi;
 
         float psi_mag = -atan2f(my_h, mx_h);
 
@@ -1336,6 +1342,13 @@ void Mag_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *est
 }
 void Barometer_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, FirstOrderLPF_t *baro_lpf)
 {
+    static uint16_t s_last_seq = 0U;
+    /* Chi cap nhat LPF khi co mau baro moi (seq doi); lan doc gap mau cu thi giu nguyen */
+    if (sensor->baro.seq == s_last_seq)
+    {
+        return;
+    }
+    s_last_seq = sensor->baro.seq;
     float alt_raw = sensor->baro.pressure;
     float alt_f = LPF_FirstOrder_Update(baro_lpf, alt_raw);
     state->baro_altitude = alt_f;

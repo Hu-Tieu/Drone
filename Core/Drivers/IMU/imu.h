@@ -17,7 +17,8 @@ typedef struct {
     uint16_t dig_z1;
     int16_t dig_z2, dig_z3, dig_z4;
     uint16_t dig_xyz1;
-    int8_t dig_xy2, dig_xy1;
+    int8_t dig_xy2;
+    uint8_t dig_xy1;    /* Bosch: uint8 (int8 sai dau khi > 127) */
 } BMM150_TrimData;
 
 /* ============================================================
@@ -59,6 +60,7 @@ typedef struct
 {
     float pressure;      // Pa
     float temperature;   // °C
+    uint16_t seq;        // tang moi lan doc xong (DMA) co du lieu MOI (khac lan truoc)
 } Baro_Data_t;
 
 /* ============================================================
@@ -95,7 +97,7 @@ typedef struct {
 #define BMP388_REG_PWR_CTRL_VALUE       0x33
 #define BMP388_REG_OSR_VALUE            0x03    // teamperature oversampling x1, pressure oversampling x8
 #define BMP388_REG_ODR_VALUE            0x02    // 50 Hz
-#define BMP388_REG_CONFIG_VALUE         0x02    // IIR filter coefficient 3 (see datasheet for details)
+#define BMP388_REG_CONFIG_VALUE         0x02    // iir_filter (bit 3:1) = 1 -> he so IIR 1 (he so 3 la 0x04, tat la 0x00)
 
 
 

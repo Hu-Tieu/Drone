@@ -338,14 +338,15 @@ static void bmm150_read_trim(BMX160_t *t) {
     // dig_xy2, dig_xy1
     bmm150_read(0x70, buf, 2);
     t->trim.dig_xy2 = (int8_t) buf[0];
-    t->trim.dig_xy1 = (int8_t) buf[1];
+    t->trim.dig_xy1 = buf[1];
 }
 
 void bmp388_init(void) {
     uint8_t cmd;
 
-    // 1. Set power control
-    cmd = BMP388_REG_PWR_CTRL_VALUE;
+    /* Bosch: cau hinh OSR / ODR / IIR khi dang SLEEP, bat normal mode sau cung
+     * (truoc day bat normal truoc roi moi doi cau hinh). */
+    cmd = 0x00U;   /* sleep */
     HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_PWR_CTRL,
             I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
     HAL_Delay(2);
@@ -367,10 +368,28 @@ void bmp388_init(void) {
     HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_CONFIG,
             I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
     HAL_Delay(2);
+
+    // 1. Power control: bat ap suat + nhiet, normal mode (sau khi da cau hinh)
+    cmd = BMP388_REG_PWR_CTRL_VALUE;
+    HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_PWR_CTRL,
+            I2C_MEMADD_SIZE_8BIT, &cmd, 1, IMU_I2C_TIMEOUT_MS);
+    HAL_Delay(2);
+
     uint8_t data[30] = {0};
-    // 5. Read calibration data (21 bytes)
-    HAL_I2C_Mem_Read(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_CALIB_DATA,
-            I2C_MEMADD_SIZE_8BIT, &data[0], 21, IMU_I2C_TIMEOUT_MS);
+    // 5. Read calibration data (21 bytes). Loi I2C -> thu lai; van loi thi calib = 0
+    //    -> ap suat ra ngoai 30..120 kPa, estimator do cao tu bo baro (khong bao gia tri rac).
+    HAL_StatusTypeDef cal_st = HAL_ERROR;
+    for (uint8_t attempt = 0U; (attempt < 3U) && (cal_st != HAL_OK); attempt++)
+    {
+        cal_st = HAL_I2C_Mem_Read(hi2c3_IMU, BMP388_ADDRESS, BMP388_REG_CALIB_DATA,
+                I2C_MEMADD_SIZE_8BIT, &data[0], 21, IMU_I2C_TIMEOUT_MS);
+        if (cal_st != HAL_OK)
+            HAL_Delay(2);
+    }
+    if (cal_st != HAL_OK)
+    {
+        memset(data, 0, sizeof(data));
+    }
 
     uint16_t NVM_PAR_T1 = ((uint16_t) data[1] << 8) | data[0];
     uint16_t NVM_PAR_T2 = ((uint16_t) data[3] << 8) | data[2];
@@ -410,6 +429,17 @@ static void imu_apply_baro(Baro_Data_t *baro, const uint8_t *data)
 {
     uint32_t p_raw = (data[0]) | (data[1] << 8) | (data[2] << 16);
     int32_t t_raw = (int32_t)((data[3]) | (data[4] << 8) | (data[5] << 16));
+    static uint32_t s_last_p_raw = 0xFFFFFFFFU;
+    static int32_t  s_last_t_raw = -1;
+
+    /* Doc 50 Hz dung bang ODR 50 Hz -> ~5% lan doc gap lai mau cu: khong tinh lai,
+     * khong tang seq de LPF / estimator khong coi la mau moi. */
+    if ((p_raw == s_last_p_raw) && (t_raw == s_last_t_raw))
+    {
+        return;
+    }
+    s_last_p_raw = p_raw;
+    s_last_t_raw = t_raw;
 
     float t_adc = (float)t_raw;
     float p_adc = (float)p_raw;
@@ -452,6 +482,7 @@ static void imu_apply_baro(Baro_Data_t *baro, const uint8_t *data)
 
     baro->temperature = temperature;
     baro->pressure = pressure;
+    baro->seq++;
 }
 
 void Read_Barometer(Baro_Data_t *baro)
@@ -505,8 +536,11 @@ void bmx160_init(void) {
     bmx160_write(BMX160_REG_MAGN_IF_0, 0x83);
     HAL_Delay(1);
 
-    bmm150_read_trim(&g_bmx160);
+    /* BMM150 o suspend chi doc / ghi duoc 0x4B: bat nguon TRUOC khi doc trim
+     * (truoc day doc trim truoc khi bat nguon). Start-up suspend -> sleep ~3 ms. */
     bmm150_write(0x4B, 0x01);   // Power on
+    HAL_Delay(3);
+    bmm150_read_trim(&g_bmx160);
     bmm150_write(0x4C, 0x00);   // Normal mode
     bmm150_write(0x51, 0x04); // enable mag data readout
     bmm150_write(0x52, 0x0E); // enable mag data readout
@@ -650,13 +684,16 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
                  (float)raw_rhall * 2.0f + 32768.0f) / 65536.0f;
 
             comp_z = (z - val) /
-                     ((float)g_bmx160.trim.dig_z2 + tmp2) / 16.0f;
+                     ((float)g_bmx160.trim.dig_z2 + tmp2);
 
+            /* Bosch: bao hoa TRUOC khi chia 16 (truoc day chia truoc -> khong bao gio cat) */
             if (comp_z > BMM150_POSITIVE_SATURATION_Z)
                 comp_z = BMM150_POSITIVE_SATURATION_Z;
 
             if (comp_z < BMM150_NEGATIVE_SATURATION_Z)
                 comp_z = BMM150_NEGATIVE_SATURATION_Z;
+
+            comp_z /= 16.0f;
         }
     }
 
