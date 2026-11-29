@@ -7,6 +7,7 @@
 #include "RF24/rf24.h"
 #include "TOF/tof.h"
 #include "Battery/battery.h"
+#include "timebase.h"
 #include <string.h>
 #include <math.h>
 
@@ -21,14 +22,47 @@ static uint32_t diag_accel_n = 0U;
 
 static inline uint32_t diag_cycles(void)
 {
-    /* DWT cycle counter (180 MHz). Bat lan dau dung (debugger co the da bat). */
-    if ((DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) == 0U)
+    /* DWT cycle counter (180 MHz), dung chung voi timestamp mau IMU (timebase.h) */
+    Timebase_Init();
+    return Timebase_Cycles();
+}
+
+/* ---------------- dt THAT cua cac buoc (timestamp mau IMU) ----------------
+ * Moi buoc (gyro, accel, rate, angle, velocity) nho timestamp lan chay truoc;
+ * dt = hieu 2 timestamp MAU (khong phai luc xu ly: mau tre trong hang doi van
+ * co dt dung). Kep [0.25 x danh dinh, LOOP_DT_MAX_S]: tren 20 ms (= hang doi
+ * day / IMU ket) thi gia tri gyro le 1 mau khong con dai dien -> khong tich
+ * phan qua dai. Lan dau (chua co moc) -> dt danh dinh. */
+#define LOOP_DT_MAX_S        0.020f
+#define IMU_GAP_RATIO        1.5f     /* dt gyro > 1.5 chu ky -> dem 1 lan mat/tre mau */
+
+typedef struct {
+    uint32_t last_cyc;
+    uint8_t  valid;
+} LoopClock_t;
+
+static LoopClock_t clk_gyro, clk_accel, clk_rate, clk_angle, clk_velocity;
+static uint32_t imu_gap_count = 0U;
+
+static float loop_clock_dt(LoopClock_t *c, uint32_t now_cyc, float nominal)
+{
+    float dt = nominal;
+    if (c->valid != 0U)
     {
-        CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-        DWT->CYCCNT = 0U;
-        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+        dt = Timebase_ElapsedS(now_cyc, c->last_cyc);
+        if (dt < 0.25f * nominal)
+            dt = 0.25f * nominal;
+        else if (dt > LOOP_DT_MAX_S)
+            dt = LOOP_DT_MAX_S;
     }
-    return DWT->CYCCNT;
+    c->last_cyc = now_cyc;
+    c->valid = 1U;
+    return dt;
+}
+
+uint8_t Scheduler_GetImuGapCount(void)
+{
+    return (uint8_t)(imu_gap_count & 0xFFU);
 }
 
 /* mode table moved from header to C file to avoid multiple-definition
@@ -341,7 +375,12 @@ static void handle_gyro_update_pipeline(SchedulerContext_t *ctx) {
 // Xu ly 1 mau IMU: estimator + cac vong dieu khien (giong pipeline cu).
 // imu_mode: 0 chi gyro, 1 co accel moi, 2 co accel + mag moi.
 static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
+    const uint32_t t_sample = sys->sensor.imu.t_cyc;
     gyro_pipeline_count++;
+
+    sys->state.dt_gyro = loop_clock_dt(&clk_gyro, t_sample, 1.0f / (float)GYRO_UPDATE_HZ);
+    if (sys->state.dt_gyro > IMU_GAP_RATIO / (float)GYRO_UPDATE_HZ)
+        imu_gap_count++;
 
     /* =====================================================
      *                   GYRO LPF 800Hz
@@ -399,6 +438,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      *                   RATE LOOP 400Hz
      * ===================================================== */
     if ( (gyro_pipeline_count % (GYRO_UPDATE_HZ / RATE_LOOP_HZ)) == 0U) {
+        sys->state.dt_rate = loop_clock_dt(&clk_rate, t_sample, 1.0f / (float)RATE_LOOP_HZ);
         if ((mode == SYSTEM_MODE_TEST) && (PWM_MotorTest_Run(HAL_GetTick()) != 0U))
         {
             /* Test 1 motor tu PC: bo qua can ga, PWM da xuat trong PWM_MotorTest_Run */
@@ -458,6 +498,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     /* Theo du lieu: chi chay khi mau nay co accel moi (thay cho dem modulo,
      * de khong lech nhip neu co mau gyro bi mat). */
     if (imu_mode >= 1U) {
+        sys->state.dt_accel = loop_clock_dt(&clk_accel, t_sample, 1.0f / (float)ACCEL_UPDATE_HZ);
 
         Accel_LPF(&sys->sensor, &sys->state,&sys->estimator, &sys->accel_lpf);
         {
@@ -476,9 +517,12 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     /* =====================================================
      *                   ANGLE LOOP 200Hz
      * ===================================================== */
+    const uint8_t angle_tick = ((gyro_pipeline_count % (GYRO_UPDATE_HZ / ANGLE_LOOP_HZ)) == 0U);
+    if (angle_tick)   /* do ca khi vong goc tat -> lan bat lai co dt dung */
+        sys->state.dt_angle = loop_clock_dt(&clk_angle, t_sample, 1.0f / (float)ANGLE_LOOP_HZ);
     if (cfg->enable_angle &&
         control_pid_enabled(sys) &&
-        (gyro_pipeline_count % (GYRO_UPDATE_HZ / ANGLE_LOOP_HZ)) == 0U) {
+        angle_tick) {
         Controller_Angle_Loop(&sys->angle_ctrl, &sys->state, &sys->signals.angle_sp, &sys->signals.rate_sp);
     }
     else if (cfg->enable_angle && !control_pid_enabled(sys))
@@ -492,6 +536,8 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      *                   VELOCITY LOOP 100Hz
      * ===================================================== */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / VELOCITY_LOOP_HZ)) == 0U) {
+        sys->state.dt_velocity = loop_clock_dt(&clk_velocity, t_sample,
+                                               1.0f / (float)VELOCITY_LOOP_HZ);
         /* Uoc luong do cao chay moi mode de da hoi tu truoc khi bat giu do cao */
         Convert_BodyToWorld(&sys->state);
         AltEst_Update(sys);
@@ -646,6 +692,8 @@ static void handle_lower(SchedulerContext_t *ctx) {
         PWM_MotorTest_Stop();
     /* 10 Hz: phat hien mat goi GPS (khong co NAV-PVT moi thi handle_gps khong chay) */
     GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(mode >= SYSTEM_MODE_TEST));
+    /* 10 Hz: gui cau hinh GPS tu PC (lenh 'GC'), chi khi SAFETY (TX blocking ~3 ms) */
+    GPS_ServiceConfig((uint8_t)(mode == SYSTEM_MODE_SAFETY));
 }
 
 /* ---------------- Scheduler table ---------------- */

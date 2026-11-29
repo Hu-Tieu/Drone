@@ -92,6 +92,13 @@ static inline float clampf(float x, float min, float max)
     return x;
 }
 
+/* dt do duoc (DroneState_t.dt_*) hoac dt danh dinh neu chua co (0 sau memset).
+ * Pipeline da kep dt do duoc trong khoang hop ly. */
+static inline float dt_or_nominal(float dt, float nominal)
+{
+    return (dt > 0.0f) ? dt : nominal;
+}
+
 static inline float safe_sqrtf(float x)
 {
     if (x <= 0.0f)
@@ -170,9 +177,10 @@ void CF_Init(ComplementaryFilter_t *f, float alpha, float T)
     f->accel_weight = 0.0f;
 }
 
-static float CF_Predict(ComplementaryFilter_t *f, float gyro_rate)
+/* dt = thoi gian that tu mau gyro truoc (mat mau -> dt lon hon f->dt danh dinh) */
+static float CF_Predict(ComplementaryFilter_t *f, float gyro_rate, float dt)
 {
-    f->angle += (gyro_rate - f->bias) * f->dt;
+    f->angle += (gyro_rate - f->bias) * dt;
     return f->angle;
 }
 
@@ -205,20 +213,23 @@ static inline float soft_weight(float x, float sigma)
  * kp = (1 - alpha) / dt_acc [1/s]; Ki = bias_ki_gain * (kp/2)^2 -> vong
  * goc-bias tat dan toi han (zeta = 1) khi gain = 1. Ki tu thay doi theo alpha
  * (ground/flight, chinh tu PC) nen khong can them tham so rieng.
- * w = trong so tin cay accel [0..1] (thay cho gate cat cung). */
+ * w = trong so tin cay accel [0..1] (thay cho gate cat cung).
+ * dt_acc = chu ky accel danh dinh (alpha duoc tune theo no), dt_meas = thoi gian
+ * that tu mau accel truoc: buoc P = kp * dt_meas (= (1 - alpha) khi khong mat mau). */
 static float CF_CorrectSoft(ComplementaryFilter_t *f, float acc_angle, float alpha,
-                            float w, float dt_acc, uint8_t learn_bias)
+                            float w, float dt_acc, float dt_meas, uint8_t learn_bias)
 {
     const float e  = wrap_pi(acc_angle - f->angle);
     const float kp = (1.0f - alpha) / dt_acc;
+    const float p_step = clampf(kp * dt_meas, 0.0f, 1.0f);
 
     f->accel_weight = w;
-    f->angle = wrap_pi(f->angle + (1.0f - alpha) * w * e);
+    f->angle = wrap_pi(f->angle + p_step * w * e);
 
     if (learn_bias && (w >= CF_BIAS_LEARN_MIN_WEIGHT))
     {
         const float ki = g_filter_tuning.bias_ki_gain * 0.25f * kp * kp;
-        f->bias -= ki * w * e * dt_acc;
+        f->bias -= ki * w * e * dt_meas;
         f->bias = (f->bias >  CF_BIAS_MAX_RAD_S) ?  CF_BIAS_MAX_RAD_S :
                   (f->bias < -CF_BIAS_MAX_RAD_S) ? -CF_BIAS_MAX_RAD_S : f->bias;
     }
@@ -1003,9 +1014,10 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         float theta_dot = q*cosf(phi) - r*sinf(phi);
         float psi_dot   = (q*sinf(phi) + r*cosf(phi)) / cosf(theta);
 
-        state->euler.x = CF_Predict(&estimator->phi, phi_dot);
-        state->euler.y = CF_Predict(&estimator->theta, theta_dot);
-        state->euler.z = wrap_pi(CF_Predict(&estimator->psi, psi_dot));
+        const float dt = dt_or_nominal(state->dt_gyro, 1.0f / (float)GYRO_UPDATE_HZ);
+        state->euler.x = CF_Predict(&estimator->phi, phi_dot, dt);
+        state->euler.y = CF_Predict(&estimator->theta, theta_dot, dt);
+        state->euler.z = wrap_pi(CF_Predict(&estimator->psi, psi_dot, dt));
 
         state->euler.x = wrap_pi(state->euler.x + state->euler_offset.x);
         state->euler.y = wrap_pi(state->euler.y + state->euler_offset.y);
@@ -1030,6 +1042,7 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         const float accel_norm = sqrtf(ax*ax + ay*ay + az*az);
         const float g_ref = (state->gravity_est > 0.1f) ? state->gravity_est : GRAVITY;
         const float dt_acc = 1.0f / (float)ACCEL_UPDATE_HZ;
+        const float dt_acc_meas = dt_or_nominal(state->dt_accel, dt_acc);
 
         /* Goc tu accel */
         const float phi_acc   = atan2f(ay, az);
@@ -1115,9 +1128,9 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         const uint8_t learn_theta = learn_bias && (fabsf(e_theta) < CF_BIAS_LEARN_MAX_ERR_RAD);
 
         const float phi   = CF_CorrectSoft(&estimator->phi, phi_acc, alpha_phi,
-                                           w_phi, dt_acc, learn_phi);
+                                           w_phi, dt_acc, dt_acc_meas, learn_phi);
         const float theta = CF_CorrectSoft(&estimator->theta, theta_acc, alpha_theta,
-                                           w_theta, dt_acc, learn_theta);
+                                           w_theta, dt_acc, dt_acc_meas, learn_theta);
 
         state->euler.x = wrap_pi(phi + state->euler_offset.x);
         state->euler.y = wrap_pi(theta + state->euler_offset.y);
@@ -1352,19 +1365,17 @@ void ESC_Output(MotorCommand_t *u_esc) {
 }
 
 void Controller_Rate_Loop(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp) {
-    
-    torque_pid->tau_x = PID_Update(&rctrl->p, rate_sp->p, state->omega_body.x,
-                                   1.0f / RATE_LOOP_HZ, 0U);
-    torque_pid->tau_y = PID_Update(&rctrl->q, rate_sp->q, state->omega_body.y,
-                                   1.0f / RATE_LOOP_HZ, 0U);
-    torque_pid->tau_z = PID_Update(&rctrl->r, rate_sp->r, state->omega_body.z,
-                                   1.0f / RATE_LOOP_HZ, 0U);
+    const float dt = dt_or_nominal(state->dt_rate, 1.0f / (float)RATE_LOOP_HZ);
+
+    torque_pid->tau_x = PID_Update(&rctrl->p, rate_sp->p, state->omega_body.x, dt, 0U);
+    torque_pid->tau_y = PID_Update(&rctrl->q, rate_sp->q, state->omega_body.y, dt, 0U);
+    torque_pid->tau_z = PID_Update(&rctrl->r, rate_sp->r, state->omega_body.z, dt, 0U);
 
 }
 
 void Controller_Angle_Loop(AngleController_t *actrl,DroneState_t *state,
                     AngleSetpoint_t *angle_sp,RateSetpoint_t *rate_sp){
-    float dt = 1.0f / ANGLE_LOOP_HZ;
+    const float dt = dt_or_nominal(state->dt_angle, 1.0f / (float)ANGLE_LOOP_HZ);
 
     float err_roll  = angle_sp->roll  - state->euler.x;
     float err_pitch = angle_sp->pitch - state->euler.y;
@@ -1481,7 +1492,7 @@ static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, flo
 void AltEst_Update(ControlSystem_t *sys)
 {
     AltitudeEstimator_t *e = &sys->alt_est;
-    const float dt = 1.0f / (float)VELOCITY_LOOP_HZ;
+    const float dt = dt_or_nominal(sys->state.dt_velocity, 1.0f / (float)VELOCITY_LOOP_HZ);
     const uint32_t now = HAL_GetTick();
 
     /* ---------- 1. Predict bang accel ---------- */
@@ -1717,7 +1728,7 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
     AltitudeEstimator_t *e = &sys->alt_est;
     ControlSignals_t *sig = &sys->signals;
 
-    const float dt = 1.0f / (float)VELOCITY_LOOP_HZ;
+    const float dt = dt_or_nominal(sys->state.dt_velocity, 1.0f / (float)VELOCITY_LOOP_HZ);
     const float g = (sys->sensor.imu.g_est > 0.1f) ? sys->sensor.imu.g_est : GRAVITY;
     const float mg = DRONE_MASS * g;
     const float stick = sig->throttle_stick;

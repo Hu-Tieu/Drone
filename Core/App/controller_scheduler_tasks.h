@@ -49,6 +49,8 @@ typedef struct {
 } FlightTuning_t;
 
 const FlightTuning_t *Scheduler_GetFlightTuning(void);
+/* So lan dt giua 2 mau gyro > 1.5 chu ky (mat / tre mau), mod 256 -> Packet1 */
+uint8_t Scheduler_GetImuGapCount(void);
 /* Kep vao khoang an toan roi ap dung. Tra ve 1 neu hop le. */
 uint8_t Scheduler_SetFlightTuning(const FlightTuning_t *tuning);
 /* 1 = da nhan tham so tu PC tu luc khoi dong */

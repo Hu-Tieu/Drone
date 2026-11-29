@@ -45,6 +45,10 @@ typedef struct
     /* Estimated gravity magnitude [m/s^2] computed during calibration */
     float g_est;
 
+    /* Timebase_Cycles() luc bat dau doc mau gyro nay (DMA start).
+     * dt giua 2 mau = Timebase_ElapsedS(t_cyc, t_cyc_truoc). */
+    uint32_t t_cyc;
+
 } IMU_Data_t;
 typedef struct
 {

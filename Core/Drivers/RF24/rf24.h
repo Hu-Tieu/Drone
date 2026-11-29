@@ -235,6 +235,22 @@ typedef struct __attribute__((packed))
 /* Lenh motor bi tu choi (sai mode / tham so sai). ack_seq16 = seq lenh do */
 #define MOTOR_CMD_REJECT_ACK_CODE 12U
 
+/* Goi RX_RESET_SENSORS_ID voi values[0] = magic nay: cau hinh GPS
+ *  values[1] = chu ky do [ms] (40..1000)    values[2] = GPS_GNSS_* mask (gps.h)
+ *  values[3] = dynmodel                     values[4] = min elevation [deg]
+ *  values[5] = min C/N0 [dBHz]
+ *  values[6] = min SV (gps_ok)              values[7] = hAcc bat [cm]
+ *  values[8] = hAcc tat [cm]                values[9] = sAcc max [cm/s]
+ *  values[10] = GPS_CFG_FLAG_*
+ *  Nguong nav ap dung ngay. Phan receiver (co GPS_CFG_FLAG_RECEIVER) chi nhan khi
+ *  SAFETY (doi he ve tinh -> GPS mat fix vai giay); ket qua ACK/NAK cua GPS
+ *  xem o Packet6.gps_cfg_status. Gia tri sai -> khong ack.
+ *  ack code 14, dang ARM ma co co RECEIVER -> ack GPS_CFG_REJECT (khong doi gi) */
+#define RX_GPS_CONFIG_MAGIC      0x4743U   /* 'GC' */
+#define GPS_CFG_FLAG_RECEIVER    0x0001U   /* gui cau hinh xuong module GPS */
+#define GPS_CONFIG_ACK_CODE      14U
+#define GPS_CONFIG_REJECT_ACK_CODE 15U
+
 /* Goi RX_RESET_SENSORS_ID voi values[0] = magic nay: tham so cat canh / nghieng
  *  values[1] = pid_enable_ratio * 1000    values[2] = landed_ratio * 1000
  *  values[3] = ground_return_ratio * 1000 values[4] = airborne_confirm_ms
@@ -272,11 +288,14 @@ typedef struct
  *   slot 0: Packet1 TRANG THAI BAY  (moi burst)
  *   slot 1: Packet2 DIEU KHIEN      (moi burst)
  *   slot 2: xoay vong theo sequence & 7:
- *           1, 3, 5, 7 -> Packet6 NAV      (~200 Hz)
- *           0, 4       -> Packet3 GPS      (~100 Hz)
- *           2          -> Packet4 DEBUG    (~50 Hz)
- *           6          -> Packet5 CAU HINH (~50 Hz)
- * PC ghep P1 + P2 cung sequence; P3..P6 lay ban moi nhat.
+ *           0, 4       -> Packet3 GPS       (~100 Hz)
+ *           1, 5       -> Packet6 NAV       (~100 Hz)
+ *           3          -> Packet7 GPS-DEBUG (~50 Hz)
+ *           7          -> Packet8 GPS-COV   (~50 Hz)
+ *           2          -> Packet4 DEBUG     (~50 Hz)
+ *           6          -> Packet5 CAU HINH  (~50 Hz)
+ *   (GPS chi cap nhat 10 Hz -> 50 Hz moi goi GPS da du.)
+ * PC ghep P1 + P2 cung sequence; P3..P8 lay ban moi nhat.
  * ========================================================= */
 
 #define TELEM_ID_STATE    1U
@@ -285,6 +304,8 @@ typedef struct
 #define TELEM_ID_DEBUG    4U
 #define TELEM_ID_CONFIG   5U
 #define TELEM_ID_NAV      6U
+#define TELEM_ID_GPS_DEBUG 7U
+#define TELEM_ID_GPS_COV  8U
 
 /* Packet1.thrust: N * TELEM_THRUST_SCALE (int16, 0.01 N / LSB, +-327 N) */
 #define TELEM_THRUST_SCALE               100.0f
@@ -321,7 +342,8 @@ typedef struct __attribute__((packed))
     int16_t  accel_body_y;
     int16_t  accel_body_z;
 
-    uint8_t  reserved[3];
+    uint16_t drone_tick_ms; /* HAL_GetTick() & 0xFFFF luc dung frame (quay vong 65.5 s) */
+    uint8_t  imu_gap_count; /* so lan dt gyro > 1.5 chu ky (mat / tre mau IMU), mod 256 */
 
 } Packet1_t;
 
@@ -367,19 +389,17 @@ typedef struct __attribute__((packed))
     int32_t  lon_e7;
     int32_t  hmsl_mm;
 
-    int16_t  vel_n_cm_s;
-    int16_t  vel_e_cm_s;
-    int16_t  vel_d_cm_s;
+    int16_t  vel_n_mm_s;    /* mm/s (+-32.7 m/s), lam tron gan nhat */
+    int16_t  vel_e_mm_s;
+    int16_t  vel_d_mm_s;
 
     uint16_t h_acc_cm;      /* kep 65535 */
     uint16_t v_acc_cm;
-    uint8_t  s_acc_cm_s;    /* kep 255 */
+    uint16_t s_acc_mm_s;    /* kep 65535 */
     uint16_t pdop_x100;
     uint8_t  num_sv;
     uint8_t  fix;           /* TELEM_GPS_* */
     uint8_t  update_count;  /* so khung NAV-PVT (mod 256): doi = co du lieu moi */
-
-    uint8_t  reserved;
 
 } Packet3_t;
 
@@ -456,6 +476,10 @@ typedef struct __attribute__((packed))
 /* Packet6.flags */
 #define TELEM_NAV_GPS_OK      0x01U
 #define TELEM_NAV_HOME_SET    0x02U
+/* Packet6.gps_cfg_status: bit 0..3 GPS_CfgStatus_t (gps.h) */
+#define TELEM_GPS_CFG_STATUS_MASK   0x0FU
+#define TELEM_GPS_CFG_NAV_FROM_PC   0x10U   /* nguong nav da nhan tu PC */
+#define TELEM_GPS_CFG_RX_FROM_PC    0x20U   /* cau hinh receiver da nhan tu PC */
 
 typedef struct __attribute__((packed))
 {
@@ -469,9 +493,105 @@ typedef struct __attribute__((packed))
     int32_t  pos_e_cm;
     int32_t  pos_d_cm;
 
-    uint8_t  reserved[15];
+    /* ---- Cau hinh GPS dang dung (lenh 'GC') ---- */
+    uint16_t gps_meas_period_ms;
+    uint8_t  gps_gnss_mask;     /* GPS_GNSS_* */
+    uint8_t  gps_dynmodel;
+    int8_t   gps_min_elev_deg;
+    uint8_t  gps_min_cno_dbhz;
+    uint8_t  nav_min_sv;
+    uint16_t nav_hacc_on_cm;
+    uint16_t nav_hacc_off_cm;
+    uint8_t  nav_sacc_max_cm_s;
+    uint8_t  gps_cfg_status;    /* TELEM_GPS_CFG_* */
+    uint8_t  gps_cfg_count;     /* so lan cau hinh receiver thanh cong (mod 256) */
+
+    uint8_t  reserved;
 
 } Packet6_t;
+
+/* =========================================================
+ * PACKET 7 - GPS-DEBUG (32 BYTE, slot xoay vong)
+ *   NAV-COV (sigma tung truc) + thoi gian + suc khoe driver GPS.
+ * ========================================================= */
+
+/* Packet7.cov_flags */
+#define TELEM_GPSD_POS_COV_VALID   0x01U
+#define TELEM_GPSD_VEL_COV_VALID   0x02U
+#define TELEM_GPSD_COV_SAME_EPOCH  0x04U   /* NAV-COV cung epoch NAV-PVT moi nhat */
+#define TELEM_GPSD_COV_CFG_SHIFT   3U      /* bit 3..4: GPS_AckResult_t bat NAV-COV */
+#define TELEM_GPSD_COV_CFG_MASK    0x18U
+/* Packet7.init_info */
+#define TELEM_GPSD_INIT_RESULT_MASK 0x07U  /* GPS_InitResult_t */
+/* bit 3..4: baud GPS tra loi luc init: 0 DEFAULT 38400 (moi cap nguon),
+ * 1 TARGET (da cau hinh san), 2 LEGACY 115200 (firmware cu), 3 khac */
+#define TELEM_GPSD_INIT_BAUD_SHIFT  3U
+#define TELEM_GPSD_INIT_BAUD_MASK   0x18U
+/* sigma khong hop le / chua co */
+#define TELEM_GPSD_SIGMA_INVALID   0xFFFFU
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;            /* TELEM_ID_GPS_DEBUG */
+    uint16_t sequence;
+
+    uint32_t itow_ms;       /* NAV-PVT moi nhat: GPS time of week [ms] */
+    uint16_t pvt_age_ms;    /* HAL_GetTick() - luc giai ma NAV-PVT do (kep 65535) */
+
+    uint16_t pos_sig_n_mm;  /* sqrt(NAV-COV posCovNN) [mm], kep 65534, 65535 = khong co */
+    uint16_t pos_sig_e_mm;
+    uint16_t pos_sig_d_mm;
+    int8_t   pos_corr_ne;   /* posCovNE / (sig_n sig_e) * 100 */
+    uint16_t vel_sig_n_mm_s;/* sqrt(velCovNN) [mm/s] */
+    uint16_t vel_sig_e_mm_s;
+    uint16_t vel_sig_d_mm_s;
+    uint8_t  cov_flags;     /* TELEM_GPSD_* */
+
+    uint16_t ubx_ck_errors; /* tong khung UBX sai checksum (mod 65536) */
+    uint16_t uart_errors;   /* tong loi UART overrun / framing / noise */
+    uint16_t rx_overflow;   /* tong byte DMA ghi de truoc khi kip doc */
+    uint8_t  rx_age_ms;     /* HAL_GetTick() - lan cuoi nhan byte (kep 255 = GPS im lang) */
+    uint8_t  init_info;     /* TELEM_GPSD_INIT_* */
+    uint8_t  nak_count;     /* tong ACK-NAK tu GPS (mod 256) */
+
+} Packet7_t;
+
+/* =========================================================
+ * PACKET 8 - GPS-COV (32 BYTE, slot xoay vong)
+ *   NAV-COV day du: moi ma tran 3x3 doi xung (vi tri, van toc) gui 3 sigma +
+ *   3 he so tuong quan -> PC dung lai du 6 phan tu:
+ *     cov_ii = sig_i^2 ;  cov_ij = rho_ij * sig_i * sig_j
+ *   (12 float = 48 byte khong vua 32 byte; sigma + rho giu ma tran luon xac dinh duong.)
+ *   cov_flags dung chung bit TELEM_GPSD_POS_COV_VALID / VEL_COV_VALID / COV_SAME_EPOCH.
+ * ========================================================= */
+
+/* Packet8.*_rho_*: he so tuong quan [-1..1] * TELEM_GPSCOV_RHO_SCALE (int16) */
+#define TELEM_GPSCOV_RHO_SCALE     10000.0f
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;            /* TELEM_ID_GPS_COV */
+    uint16_t sequence;
+
+    uint32_t cov_itow_ms;   /* iTOW cua khung NAV-COV nay (so voi Packet7.itow_ms) */
+
+    uint16_t pos_sig_n_mm;  /* sqrt(posCovNN) [mm], kep 65534, 65535 = khong co */
+    uint16_t pos_sig_e_mm;
+    uint16_t pos_sig_d_mm;
+    int16_t  pos_rho_ne;    /* posCovNE / (sig_n sig_e) * TELEM_GPSCOV_RHO_SCALE */
+    int16_t  pos_rho_nd;
+    int16_t  pos_rho_ed;
+
+    uint16_t vel_sig_n_mm_s;/* sqrt(velCovNN) [mm/s], kep 65534, 65535 = khong co */
+    uint16_t vel_sig_e_mm_s;
+    uint16_t vel_sig_d_mm_s;
+    int16_t  vel_rho_ne;
+    int16_t  vel_rho_nd;
+    int16_t  vel_rho_ed;
+
+    uint8_t  cov_flags;     /* TELEM_GPSD_POS_COV_VALID | VEL_COV_VALID | COV_SAME_EPOCH */
+
+} Packet8_t;
 
 typedef union
 {
@@ -479,6 +599,8 @@ typedef union
     Packet4_t debug;
     Packet5_t config;
     Packet6_t nav;
+    Packet7_t gps_debug;
+    Packet8_t gps_cov;
 
 } TelemetrySlot_t;
 
@@ -500,6 +622,8 @@ _Static_assert(sizeof(Packet3_t) == 32, "Packet3 size error");
 _Static_assert(sizeof(Packet4_t) == 32, "Packet4 size error");
 _Static_assert(sizeof(Packet5_t) == 32, "Packet5 size error");
 _Static_assert(sizeof(Packet6_t) == 32, "Packet6 size error");
+_Static_assert(sizeof(Packet7_t) == 32, "Packet7 size error");
+_Static_assert(sizeof(Packet8_t) == 32, "Packet8 size error");
 _Static_assert(sizeof(TelemetrySlot_t) == 32, "Slot size error");
 _Static_assert(sizeof(TelemetryFrame96_t) == 96, "Frame size error");
 _Static_assert(sizeof(RxPidRateAngle_t) == 42, "RxPidRateAngle size error");

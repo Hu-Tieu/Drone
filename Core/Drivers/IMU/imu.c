@@ -2,6 +2,7 @@
 #include "accel_offset.h"
 #include "i2c.h"
 #include "controller_scheduler.h"
+#include "timebase.h"
 #include "main.h"
 #include "string.h"
 #include "stdbool.h"
@@ -38,6 +39,8 @@ static IMU_Data_t *g_gyro_frame_target = NULL;
  */
 static uint8_t g_gyro_frame_active = 0U;
 static uint8_t g_gyro_frame_mode = 0U;
+/* Timebase_Cycles() luc bat dau frame gyro dang doc (= thoi diem lay mau) */
+static uint32_t g_gyro_frame_cyc = 0U;
 static uint8_t g_imu_dma_gyro_buf[BMX160_GYRO_LEN];
 static uint8_t g_imu_dma_accel_buf[BMX160_ACCEL_LEN];
 static uint8_t g_imu_dma_mag_buf[BMX160_MAG_LEN];
@@ -672,6 +675,7 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
 }
 
 void IMU_Init(void) {
+    Timebase_Init();   /* truoc mau dau tien: t_cyc cua moi mau dung DWT CYCCNT */
     bmx160_init();
     bmp388_init();
     g_last_sample_ms = HAL_GetTick();
@@ -913,6 +917,7 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
 
     g_gyro_frame_target = &g_gyro_scratch;
     g_gyro_frame_mode = frame_mode;
+    g_gyro_frame_cyc = Timebase_Cycles();   /* lenh doc bi hoan -> moc nay la luc doc that */
     g_gyro_frame_active = 1U;
     g_imu_dma_target = &g_gyro_scratch;
 
@@ -1011,6 +1016,7 @@ static void imu_finish_gyro_frame(void)
     else
     {
         g_sample_queue[head].data = g_gyro_scratch;
+        g_sample_queue[head].data.t_cyc = g_gyro_frame_cyc;
         g_sample_queue[head].mode = mode;
         __DMB();
         g_sample_head = next;
@@ -1037,6 +1043,7 @@ uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode)
     }
 
     s = &g_sample_queue[tail];
+    dst->t_cyc = s->data.t_cyc;
     dst->gx = s->data.gx;
     dst->gy = s->data.gy;
     dst->gz = s->data.gz;

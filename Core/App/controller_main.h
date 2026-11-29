@@ -352,6 +352,20 @@ typedef struct
 
     float total_thrust;     // [N] total thrust produced by motors
 
+    /* =========================
+     * TIMING [s]
+     * dt THAT giua 2 lan chay, do bang timestamp mau IMU (IMU_Data_t.t_cyc,
+     * DWT CYCCNT). Gyro pipeline dat truoc khi goi tung buoc; = dt danh dinh
+     * khi khong mat mau. Dung cho TICH PHAN (CF predict, PID, uoc luong do cao,
+     * setpoint). Bo loc LPF van dung dt danh dinh (thiet ke cho lay mau deu).
+     * 0 (sau memset) -> ham dung dt danh dinh.
+     * ========================= */
+    float dt_gyro;          // giua 2 mau gyro      (danh dinh 1/GYRO_UPDATE_HZ)
+    float dt_accel;         // giua 2 mau accel     (1/ACCEL_UPDATE_HZ)
+    float dt_rate;          // giua 2 lan rate loop (1/RATE_LOOP_HZ)
+    float dt_angle;         // giua 2 lan angle loop (1/ANGLE_LOOP_HZ)
+    float dt_velocity;      // giua 2 lan velocity loop (1/VELOCITY_LOOP_HZ)
+
 } DroneState_t;
 
 typedef struct {

@@ -18,11 +18,13 @@
  *       Tru 2 so int32 (1e-7 deg) TRUOC roi moi doi sang float.
  * ========================================================= */
 
+/* Gia tri mac dinh; PC doi luc chay bang lenh 'GC' (GpsNav_SetConfig) */
 #define GPS_NAV_MIN_SV          8U
 #define GPS_NAV_HACC_ON_M       2.5f    /* bat gps_ok khi hAcc <= */
 #define GPS_NAV_HACC_OFF_M      4.0f    /* tat gps_ok khi hAcc >  */
 #define GPS_NAV_SACC_MAX_M_S    0.5f
-#define GPS_NAV_MAX_AGE_MS      300U    /* > 3 goi NAV-PVT (10 Hz) khong toi */
+/* Mat goi khi > max(GPS_NAV_MAX_AGE_MS, 3 chu ky do) khong co NAV-PVT */
+#define GPS_NAV_MAX_AGE_MS      300U
 
 /* Ly do gps_ok = 0 (bitmask, gui len PC) */
 #define GPS_NAV_FAIL_NO_FIX     0x01U   /* fix_type < 3 */
@@ -55,8 +57,20 @@ typedef struct {
     uint8_t  was_armed;
 } GpsNav_t;
 
+typedef struct {
+    uint8_t  min_sv;
+    float    hacc_on_m;         /* bat gps_ok khi hAcc <= */
+    float    hacc_off_m;        /* tat gps_ok khi hAcc >  (>= hacc_on_m) */
+    float    sacc_max_m_s;
+    uint8_t  from_pc;           /* 1 = da nhan tu PC (0 = mac dinh luc boot) */
+} GpsNavConfig_t;
+
 /* Goi moi khi co NAV-PVT moi va dinh ky (10 Hz) de kiem tra mat goi.
  * armed = 1 khi mode khac SAFETY. */
 void GpsNav_Update(GpsNav_t *nav, const GPS_Data_t *gps, uint8_t armed);
+
+/* 0 = gia tri ngoai gioi han (khong doi gi) */
+uint8_t GpsNav_SetConfig(const GpsNavConfig_t *cfg);
+const GpsNavConfig_t *GpsNav_GetConfig(void);
 
 #endif /* APP_GPS_NAV_H_ */

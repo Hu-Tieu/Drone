@@ -7,6 +7,7 @@
 #include "IMU/imu.h"
 #include "PWM/PWM.h"
 #include <string.h>
+#include <math.h>
 extern SPI_HandleTypeDef hspi1;
 
 static ControlSystem_t *g_rf24_sys = NULL;
@@ -405,6 +406,48 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return true;
         }
 
+        if (pkt.values[0] == (int16_t)RX_GPS_CONFIG_MAGIC)
+        {
+            const uint16_t flags = (uint16_t)pkt.values[10];
+            const uint8_t want_rx = (uint8_t)((flags & GPS_CFG_FLAG_RECEIVER) != 0U);
+            GpsNavConfig_t nc;
+            GPS_RxConfig_t rc;
+            /* int16 am / qua lon -> ep ve gia tri chac chan bi tu choi khi kiem tra */
+            nc.min_sv       = (uint8_t)(((pkt.values[6] >= 0) && (pkt.values[6] <= 255)) ? pkt.values[6] : 0);
+            nc.hacc_on_m    = (float)pkt.values[7] / 100.0f;
+            nc.hacc_off_m   = (float)pkt.values[8] / 100.0f;
+            nc.sacc_max_m_s = (float)pkt.values[9] / 100.0f;
+            nc.from_pc      = 1U;
+            rc.meas_period_ms = (uint16_t)((pkt.values[1] > 0) ? pkt.values[1] : 0);
+            rc.gnss_mask      = (uint8_t)(((uint16_t)pkt.values[2] <= 0xFFU) ? pkt.values[2] : 0xFF);
+            rc.dynmodel       = (uint8_t)(((pkt.values[3] >= 0) && (pkt.values[3] <= 255)) ? pkt.values[3] : 255);
+            rc.min_elev_deg   = (int8_t)(((pkt.values[4] >= -90) && (pkt.values[4] <= 90)) ? pkt.values[4] : 127);
+            rc.min_cno_dbhz   = (uint8_t)(((pkt.values[5] >= 0) && (pkt.values[5] <= 255)) ? pkt.values[5] : 255);
+
+            if ((want_rx != 0U) && (Scheduler_GetMode() != SYSTEM_MODE_SAFETY))
+            {
+                g_last_pid_code = GPS_CONFIG_REJECT_ACK_CODE;   /* dang ARM: khong doi gi */
+                g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+                return false;
+            }
+            /* Kiem tra receiver truoc -> khong bao gio ap dung 1 nua lenh */
+            if ((want_rx != 0U) && (GPS_ConfigIsValid(&rc) == 0U))
+            {
+                return false;   /* khong ack -> PC bao timeout */
+            }
+            if (GpsNav_SetConfig(&nc) == 0U)
+            {
+                return false;
+            }
+            if (want_rx != 0U)
+            {
+                (void)GPS_RequestConfig(&rc);
+            }
+            g_last_pid_code = GPS_CONFIG_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return true;
+        }
+
         if (pkt.values[0] == (int16_t)RX_MOTOR_MAP_MAGIC)
         {
             const SystemMode_t m = Scheduler_GetMode();
@@ -646,6 +689,8 @@ static void build_state(Packet1_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->ack_code = (uint8_t)(g_last_pid_code & 0x0Fu);
     p->ack_seq16 = g_last_pid_seq16;
     p->mode = (uint8_t)Scheduler_GetMode();
+    p->drone_tick_ms = (uint16_t)(HAL_GetTick() & 0xFFFFU);
+    p->imu_gap_count = Scheduler_GetImuGapCount();
     if (sys == NULL)
         return;
 
@@ -696,19 +741,159 @@ static void build_gps(Packet3_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->lat_e7 = g->lat_e7;
     p->lon_e7 = g->lon_e7;
     p->hmsl_mm = g->hmsl_mm;
-    /* mm/s -> cm/s, +-327 m/s */
-    p->vel_n_cm_s = (int16_t)clamp_i32(g->vel_n_mm_s / 10, -32768, 32767);
-    p->vel_e_cm_s = (int16_t)clamp_i32(g->vel_e_mm_s / 10, -32768, 32767);
-    p->vel_d_cm_s = (int16_t)clamp_i32(g->vel_d_mm_s / 10, -32768, 32767);
-    p->h_acc_cm = (uint16_t)clamp_u32(g->h_acc_mm / 10U, 65535U);
-    p->v_acc_cm = (uint16_t)clamp_u32(g->v_acc_mm / 10U, 65535U);
-    p->s_acc_cm_s = (uint8_t)clamp_u32(g->s_acc_mm_s / 10U, 255U);
+    /* Giu nguyen mm/s cua NAV-PVT (khong chia -> khong co vung chet quanh 0) */
+    p->vel_n_mm_s = (int16_t)clamp_i32(g->vel_n_mm_s, -32768, 32767);
+    p->vel_e_mm_s = (int16_t)clamp_i32(g->vel_e_mm_s, -32768, 32767);
+    p->vel_d_mm_s = (int16_t)clamp_i32(g->vel_d_mm_s, -32768, 32767);
+    p->h_acc_cm = (uint16_t)clamp_u32((g->h_acc_mm + 5U) / 10U, 65535U);
+    p->v_acc_cm = (uint16_t)clamp_u32((g->v_acc_mm + 5U) / 10U, 65535U);
+    p->s_acc_mm_s = (uint16_t)clamp_u32(g->s_acc_mm_s, 65535U);
     p->pdop_x100 = g->pdop_x100;
     p->num_sv = g->num_sv;
     p->fix = (uint8_t)((g->fix_type & TELEM_GPS_FIX_TYPE_MASK) |
                        (g->fix_ok ? TELEM_GPS_FIX_OK : 0U) |
                        (g->llh_valid ? TELEM_GPS_LLH_VALID : 0U));
     p->update_count = (uint8_t)(g->update_count & 0xFFU);
+}
+
+/* sqrt(phuong sai) [don vi^2] -> sigma [don vi * 1000] (mm hoac mm/s), kep 65534 */
+static uint16_t cov_to_sigma_milli(float var)
+{
+    if (!(var >= 0.0f))          /* am / NaN */
+        return TELEM_GPSD_SIGMA_INVALID;
+    const float s = sqrtf(var) * 1000.0f + 0.5f;
+    return (s >= 65534.0f) ? 65534U : (uint16_t)s;
+}
+
+static void build_gps_debug(Packet7_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_GPS_DEBUG;
+    p->sequence = seq;
+    if (sys == NULL)
+        return;
+
+    const GPS_Data_t *g = &sys->sensor.gps;
+    const GPS_Stats_t *st = GPS_GetStats();
+    const uint32_t now = HAL_GetTick();
+
+    p->itow_ms = g->itow_ms;
+    p->pvt_age_ms = (g->update_count == 0U) ? 65535U
+                    : (uint16_t)clamp_u32(now - g->rx_tick, 65535U);
+
+    uint8_t flags = 0U;
+    if ((g->cov_update_count != 0U) && (g->pos_cov_valid != 0U))
+    {
+        flags |= TELEM_GPSD_POS_COV_VALID;
+        p->pos_sig_n_mm = cov_to_sigma_milli(g->pos_cov[0]);
+        p->pos_sig_e_mm = cov_to_sigma_milli(g->pos_cov[3]);
+        p->pos_sig_d_mm = cov_to_sigma_milli(g->pos_cov[5]);
+        const float den = g->pos_cov[0] * g->pos_cov[3];
+        float r = (den > 0.0f) ? (g->pos_cov[1] / sqrtf(den)) * 100.0f : 0.0f;
+        r = (r > 100.0f) ? 100.0f : ((r < -100.0f) ? -100.0f : r);
+        p->pos_corr_ne = (int8_t)lroundf(r);
+    }
+    else
+    {
+        p->pos_sig_n_mm = TELEM_GPSD_SIGMA_INVALID;
+        p->pos_sig_e_mm = TELEM_GPSD_SIGMA_INVALID;
+        p->pos_sig_d_mm = TELEM_GPSD_SIGMA_INVALID;
+        p->pos_corr_ne = 0;
+    }
+    if ((g->cov_update_count != 0U) && (g->vel_cov_valid != 0U))
+    {
+        flags |= TELEM_GPSD_VEL_COV_VALID;
+        p->vel_sig_n_mm_s = cov_to_sigma_milli(g->vel_cov[0]);
+        p->vel_sig_e_mm_s = cov_to_sigma_milli(g->vel_cov[3]);
+        p->vel_sig_d_mm_s = cov_to_sigma_milli(g->vel_cov[5]);
+    }
+    else
+    {
+        p->vel_sig_n_mm_s = TELEM_GPSD_SIGMA_INVALID;
+        p->vel_sig_e_mm_s = TELEM_GPSD_SIGMA_INVALID;
+        p->vel_sig_d_mm_s = TELEM_GPSD_SIGMA_INVALID;
+    }
+    if ((g->cov_update_count != 0U) && (g->cov_itow_ms == g->itow_ms))
+        flags |= TELEM_GPSD_COV_SAME_EPOCH;
+    flags |= (uint8_t)(((uint8_t)st->cov_cfg << TELEM_GPSD_COV_CFG_SHIFT) & TELEM_GPSD_COV_CFG_MASK);
+    p->cov_flags = flags;
+
+    p->ubx_ck_errors = (uint16_t)(st->ubx_ck_errors & 0xFFFFU);
+    p->uart_errors = (uint16_t)(st->uart_errors & 0xFFFFU);
+    p->rx_overflow = (uint16_t)(st->rx_overflow & 0xFFFFU);
+    p->rx_age_ms = (st->rx_bytes == 0U) ? 255U : (uint8_t)clamp_u32(now - st->last_rx_tick, 255U);
+    const uint8_t baud_code = (st->found_baud == GPS_DEFAULT_BAUD) ? 0U
+                            : (st->found_baud == GPS_TARGET_BAUD)  ? 1U
+                            : (st->found_baud == GPS_LEGACY_BAUD)  ? 2U : 3U;
+    p->init_info = (uint8_t)(((uint8_t)st->init_result & TELEM_GPSD_INIT_RESULT_MASK) |
+                             ((uint8_t)(baud_code << TELEM_GPSD_INIT_BAUD_SHIFT) & TELEM_GPSD_INIT_BAUD_MASK));
+    p->nak_count = (uint8_t)(st->nak_count & 0xFFU);
+}
+
+/* cov_ij / sqrt(var_i var_j) -> int16 * TELEM_GPSCOV_RHO_SCALE, kep [-1, 1] */
+static int16_t cov_to_rho(float cov_ij, float var_i, float var_j)
+{
+    const float den = var_i * var_j;
+    if (!(den > 0.0f) || !(cov_ij == cov_ij))      /* <= 0 / NaN */
+        return 0;
+    float r = cov_ij / sqrtf(den);
+    r = (r > 1.0f) ? 1.0f : ((r < -1.0f) ? -1.0f : r);
+    return (int16_t)lroundf(r * TELEM_GPSCOV_RHO_SCALE);
+}
+
+/* NAV-COV nua tren [NN NE ND EE ED DD] -> 3 sigma [milli] + 3 rho (NE, ND, ED) */
+static void pack_cov3(const float c[6], uint16_t sig[3], int16_t rho[3])
+{
+    sig[0] = cov_to_sigma_milli(c[0]);
+    sig[1] = cov_to_sigma_milli(c[3]);
+    sig[2] = cov_to_sigma_milli(c[5]);
+    rho[0] = cov_to_rho(c[1], c[0], c[3]);
+    rho[1] = cov_to_rho(c[2], c[0], c[5]);
+    rho[2] = cov_to_rho(c[4], c[3], c[5]);
+}
+
+static void build_gps_cov(Packet8_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_GPS_COV;
+    p->sequence = seq;
+    p->pos_sig_n_mm = p->pos_sig_e_mm = p->pos_sig_d_mm = TELEM_GPSD_SIGMA_INVALID;
+    p->vel_sig_n_mm_s = p->vel_sig_e_mm_s = p->vel_sig_d_mm_s = TELEM_GPSD_SIGMA_INVALID;
+    if (sys == NULL)
+        return;
+
+    const GPS_Data_t *g = &sys->sensor.gps;
+    if (g->cov_update_count == 0U)
+        return;
+
+    uint16_t sig[3];
+    int16_t rho[3];
+    uint8_t flags = 0U;
+    p->cov_itow_ms = g->cov_itow_ms;
+
+    if (g->pos_cov_valid != 0U)
+    {
+        flags |= TELEM_GPSD_POS_COV_VALID;
+        pack_cov3(g->pos_cov, sig, rho);
+        p->pos_sig_n_mm = sig[0];
+        p->pos_sig_e_mm = sig[1];
+        p->pos_sig_d_mm = sig[2];
+        p->pos_rho_ne = rho[0];
+        p->pos_rho_nd = rho[1];
+        p->pos_rho_ed = rho[2];
+    }
+    if (g->vel_cov_valid != 0U)
+    {
+        flags |= TELEM_GPSD_VEL_COV_VALID;
+        pack_cov3(g->vel_cov, sig, rho);
+        p->vel_sig_n_mm_s = sig[0];
+        p->vel_sig_e_mm_s = sig[1];
+        p->vel_sig_d_mm_s = sig[2];
+        p->vel_rho_ne = rho[0];
+        p->vel_rho_nd = rho[1];
+        p->vel_rho_ed = rho[2];
+    }
+    if (g->cov_itow_ms == g->itow_ms)
+        flags |= TELEM_GPSD_COV_SAME_EPOCH;
+    p->cov_flags = flags;
 }
 
 static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
@@ -806,6 +991,24 @@ static void build_nav(Packet6_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->pos_n_cm = m_to_cm_i32(n->pos_n);
     p->pos_e_cm = m_to_cm_i32(n->pos_e);
     p->pos_d_cm = m_to_cm_i32(n->pos_d);
+
+    const GPS_RxConfig_t *rc = GPS_GetConfig();
+    const GpsNavConfig_t *nc = GpsNav_GetConfig();
+    const GPS_CfgStatus_t st = GPS_GetConfigStatus();
+    p->gps_meas_period_ms = rc->meas_period_ms;
+    p->gps_gnss_mask = rc->gnss_mask;
+    p->gps_dynmodel = rc->dynmodel;
+    p->gps_min_elev_deg = rc->min_elev_deg;
+    p->gps_min_cno_dbhz = rc->min_cno_dbhz;
+    p->nav_min_sv = nc->min_sv;
+    p->nav_hacc_on_cm = f32_to_u16_sat(nc->hacc_on_m * 100.0f);
+    p->nav_hacc_off_cm = f32_to_u16_sat(nc->hacc_off_m * 100.0f);
+    p->nav_sacc_max_cm_s = (uint8_t)((nc->sacc_max_m_s * 100.0f > 255.0f) ? 255U
+                                     : (uint8_t)(nc->sacc_max_m_s * 100.0f));
+    p->gps_cfg_status = (uint8_t)(((uint8_t)st & TELEM_GPS_CFG_STATUS_MASK) |
+                                  ((nc->from_pc != 0U) ? TELEM_GPS_CFG_NAV_FROM_PC : 0U) |
+                                  ((st != GPS_CFG_IDLE) ? TELEM_GPS_CFG_RX_FROM_PC : 0U));
+    p->gps_cfg_count = GPS_GetConfigCount();
 }
 
 static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
@@ -816,14 +1019,16 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
     build_state(&frame->p1, sys, seq);
     build_control(&frame->p2, sys, seq);
 
-    /* slot 3 xoay vong (seq & 7): le -> NAV, 0/4 -> GPS, 2 -> DEBUG, 6 -> CONFIG */
+    /* slot 3 xoay vong (seq & 7): 0/4 GPS, 1/5 NAV, 3 GPS-DEBUG, 7 GPS-COV, 2 DEBUG, 6 CONFIG */
     switch (seq & 0x07U)
     {
     case 0U:
-    case 4U:  build_gps(&frame->slot.gps, sys, seq);       break;
-    case 2U:  build_debug(&frame->slot.debug, sys, seq);   break;
-    case 6U:  build_config(&frame->slot.config, sys, seq); break;
-    default:  build_nav(&frame->slot.nav, sys, seq);       break;
+    case 4U:  build_gps(&frame->slot.gps, sys, seq);             break;
+    case 3U:  build_gps_debug(&frame->slot.gps_debug, sys, seq); break;
+    case 7U:  build_gps_cov(&frame->slot.gps_cov, sys, seq);     break;
+    case 2U:  build_debug(&frame->slot.debug, sys, seq);         break;
+    case 6U:  build_config(&frame->slot.config, sys, seq);       break;
+    default:  build_nav(&frame->slot.nav, sys, seq);             break;
     }
 }
 

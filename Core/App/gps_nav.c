@@ -18,22 +18,55 @@ static void gps_nav_set_home(GpsNav_t *nav, const GPS_Data_t *gps)
     nav->home_set = 1U;
 }
 
+static GpsNavConfig_t nav_cfg = {
+    .min_sv       = GPS_NAV_MIN_SV,
+    .hacc_on_m    = GPS_NAV_HACC_ON_M,
+    .hacc_off_m   = GPS_NAV_HACC_OFF_M,
+    .sacc_max_m_s = GPS_NAV_SACC_MAX_M_S,
+    .from_pc      = 0U,
+};
+
+uint8_t GpsNav_SetConfig(const GpsNavConfig_t *cfg)
+{
+    if (cfg == NULL)
+        return 0U;
+    if ((cfg->min_sv < 4U) || (cfg->min_sv > 40U))
+        return 0U;
+    if ((cfg->hacc_on_m < 0.1f) || (cfg->hacc_on_m > 50.0f) ||
+        (cfg->hacc_off_m < cfg->hacc_on_m) || (cfg->hacc_off_m > 50.0f))
+        return 0U;
+    if ((cfg->sacc_max_m_s < 0.05f) || (cfg->sacc_max_m_s > 2.55f))
+        return 0U;
+    nav_cfg = *cfg;
+    nav_cfg.from_pc = 1U;
+    return 1U;
+}
+
+const GpsNavConfig_t *GpsNav_GetConfig(void)
+{
+    return &nav_cfg;
+}
+
 static uint8_t gps_nav_check(GpsNav_t *nav, const GPS_Data_t *gps)
 {
     uint8_t fail = 0U;
     const float h_acc_m = (float)gps->h_acc_mm * 0.001f;
     const float s_acc_m_s = (float)gps->s_acc_mm_s * 0.001f;
     /* Tre: dang ok thi chiu duoc hAcc toi OFF, dang khong ok phai xuong duoi ON */
-    const float h_acc_lim = (nav->gps_ok != 0U) ? GPS_NAV_HACC_OFF_M : GPS_NAV_HACC_ON_M;
+    const float h_acc_lim = (nav->gps_ok != 0U) ? nav_cfg.hacc_off_m : nav_cfg.hacc_on_m;
+    /* Rate thap (vd 2 Hz) -> 300 ms la qua ngan: cho 3 chu ky do */
+    uint32_t max_age_ms = 3U * (uint32_t)GPS_GetConfig()->meas_period_ms;
+    if (max_age_ms < GPS_NAV_MAX_AGE_MS)
+        max_age_ms = GPS_NAV_MAX_AGE_MS;
 
     if (gps->fix_type < 3U)                      fail |= GPS_NAV_FAIL_NO_FIX;
     if (gps->fix_ok == 0U)                       fail |= GPS_NAV_FAIL_FIX_NOT_OK;
     if (gps->llh_valid == 0U)                    fail |= GPS_NAV_FAIL_LLH;
-    if (gps->num_sv < GPS_NAV_MIN_SV)            fail |= GPS_NAV_FAIL_FEW_SV;
+    if (gps->num_sv < nav_cfg.min_sv)            fail |= GPS_NAV_FAIL_FEW_SV;
     if (h_acc_m > h_acc_lim)                     fail |= GPS_NAV_FAIL_HACC;
-    if (s_acc_m_s > GPS_NAV_SACC_MAX_M_S)        fail |= GPS_NAV_FAIL_SACC;
+    if (s_acc_m_s > nav_cfg.sacc_max_m_s)        fail |= GPS_NAV_FAIL_SACC;
     if ((gps->update_count == 0U) ||
-        ((HAL_GetTick() - gps->rx_tick) > GPS_NAV_MAX_AGE_MS))
+        ((HAL_GetTick() - gps->rx_tick) > max_age_ms))
                                                  fail |= GPS_NAV_FAIL_STALE;
     return fail;
 }
