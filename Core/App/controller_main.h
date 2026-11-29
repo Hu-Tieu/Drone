@@ -600,6 +600,8 @@ typedef struct {
     float bias_ki_gain;         /* Ki = gain * (kp/2)^2 */
     /* Vong angle: |sai so| <= deadband -> rate_sp = 0, xoa I */
     float angle_deadband_rad;
+    /* 1 = bu nhiet gyro/accel theo nhiet do chip BMX160 (TEMP_COMP_*) */
+    uint8_t temp_comp;
 } FilterTuning_t;
 
 /* values[5] cua goi RX_FILTER_TUNING_MAGIC */
@@ -613,6 +615,27 @@ typedef struct {
 #define FILTER_EXT_FLAG_BIAS_ENABLE     0x0001U
 #define FILTER_EXT_FLAG_BIAS_IN_FLIGHT  0x0002U
 #define FILTER_EXT_FLAG_THRUST_AZ_COMP  0x0004U
+#define FILTER_EXT_FLAG_TEMP_COMP       0x0008U
+
+/* ---- Bu nhiet IMU (Controller_ApplyTempComp) ----
+ * Do 29/11/2026 (say nong 31 -> 48 C roi de nguoi, khong tre, tuyen tinh):
+ * x_bu = x - k * (T - TEMP_COMP_T0_C), T = nhiet do chip BMX160 (loc).
+ * He so theo truc than FRD dung nhu sensor.imu (sau anh xa truc, truoc LPF).
+ * Bu ve T0 co dinh -> rate_offset, offset accel, trim, bias hoc duoc deu nam
+ * trong mien "da quy ve T0" nen tu dung o moi nhiet do. Doi T0 / bat tat bu
+ * -> nen reset sensor + calib offset/trim lai.
+ * Bao cao: d:/TAI_LIEU/doan1/02_Report/IMU/03_temperature */
+#define TEMP_COMP_ENABLE_DEFAULT        1U
+#define TEMP_COMP_T0_C                  30.0f
+#define TEMP_COMP_GX_RAD_S_PER_C        (-0.0139f * (float)M_PI / 180.0f)
+#define TEMP_COMP_GY_RAD_S_PER_C        (-0.0057f * (float)M_PI / 180.0f)
+#define TEMP_COMP_GZ_RAD_S_PER_C        (-0.0020f * (float)M_PI / 180.0f)
+#define TEMP_COMP_AX_M_S2_PER_C         (+0.01762f)   /* +1.80 mg/C */
+#define TEMP_COMP_AY_M_S2_PER_C         (+0.00419f)   /* +0.43 mg/C */
+#define TEMP_COMP_AZ_M_S2_PER_C         (0.0f)        /* ~0 (do: -0.04 mg/C) */
+#define TEMP_COMP_T_MIN_C               (-20.0f)      /* ngoai khoang -> bo mau nhiet */
+#define TEMP_COMP_T_MAX_C               (85.0f)
+#define TEMP_COMP_T_LPF_K               0.3f          /* moi lan co nhiet moi (~1.4 Hz) */
 
 /* Mac dinh uoc luong goc (= gia tri hang so truoc day, rieng bias: TAT) */
 #define ANGLE_EST_NORM_SIGMA_DEFAULT        0.5f    /* m/s^2 */
@@ -639,6 +662,11 @@ typedef struct {
 /* Kep vao khoang an toan, tinh lai he so (giu trang thai bo loc). 1 = hop le */
 uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *tuning);
 const FilterTuning_t *Controller_GetFilterTuning(void);
+/* Bu nhiet mau IMU vua pop (sys->sensor.imu), goi TRUOC moi buoc xu ly.
+ * imu_mode >= 1: mau co accel moi (chi bu accel khi do, tranh tru chong). */
+void Controller_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode);
+/* Nhiet do chip da loc [degC] dung cho bu; NAN neu chua co */
+float Controller_GetTempCompT(void);
 /* 1 = da nhan tham so bo loc tu PC tu luc khoi dong */
 uint8_t Controller_FilterTuningReceived(void);
 

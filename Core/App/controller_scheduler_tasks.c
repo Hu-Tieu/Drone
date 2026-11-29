@@ -378,6 +378,9 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     const uint32_t t_sample = sys->sensor.imu.t_cyc;
     gyro_pipeline_count++;
 
+    /* Bu nhiet gyro/accel truoc moi buoc (LPF, calib reset, CF) */
+    Controller_ApplyTempComp(sys, imu_mode);
+
     sys->state.dt_gyro = loop_clock_dt(&clk_gyro, t_sample, 1.0f / (float)GYRO_UPDATE_HZ);
     if (sys->state.dt_gyro > IMU_GAP_RATIO / (float)GYRO_UPDATE_HZ)
         imu_gap_count++;

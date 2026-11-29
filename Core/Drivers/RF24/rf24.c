@@ -363,6 +363,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
                 tuning.bias_enable          = ((ext_flags & FILTER_EXT_FLAG_BIAS_ENABLE) != 0U) ? 1U : 0U;
                 tuning.bias_learn_in_flight = ((ext_flags & FILTER_EXT_FLAG_BIAS_IN_FLIGHT) != 0U) ? 1U : 0U;
                 tuning.thrust_az_comp       = ((ext_flags & FILTER_EXT_FLAG_THRUST_AZ_COMP) != 0U) ? 1U : 0U;
+                tuning.temp_comp            = ((ext_flags & FILTER_EXT_FLAG_TEMP_COMP) != 0U) ? 1U : 0U;
                 tuning.bias_ki_gain        = (float)pkt.values[16] / 1000.0f;
                 tuning.angle_deadband_rad  = (float)pkt.values[17] / 100.0f * deg;
             }

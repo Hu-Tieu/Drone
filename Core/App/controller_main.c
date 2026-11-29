@@ -66,6 +66,7 @@ static FilterTuning_t g_filter_tuning = {
     .bias_learn_in_flight = ANGLE_EST_BIAS_IN_FLIGHT_DEFAULT,
     .bias_ki_gain         = ANGLE_EST_BIAS_KI_GAIN_DEFAULT,
     .angle_deadband_rad   = ANGLE_EST_DEADBAND_DEFAULT,
+    .temp_comp            = TEMP_COMP_ENABLE_DEFAULT,
 };
 static uint8_t g_filter_tuning_received = 0U;
 static inline float clamp(float duty)
@@ -455,6 +456,61 @@ uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *t
         sys->estimator.theta.bias = 0.0f;
     }
     return 1U;
+}
+
+/* ---------------- Bu nhiet IMU ---------------- */
+static float    g_tcomp_T = 0.0f;      /* nhiet do chip da loc [degC] */
+static uint16_t g_tcomp_seq = 0U;      /* temp_seq lan cuoi da dung */
+static uint8_t  g_tcomp_valid = 0U;
+
+void Controller_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode)
+{
+    IMU_Data_t *imu;
+    float dT;
+
+    if (sys == NULL)
+        return;
+    imu = &sys->sensor.imu;
+
+    /* Cap nhat nhiet do khi imu.c doc duoc gia tri moi (~1.4 Hz) */
+    if (imu->temp_seq != g_tcomp_seq)
+    {
+        const float T = imu->temp_c;
+        g_tcomp_seq = imu->temp_seq;
+        if ((T > TEMP_COMP_T_MIN_C) && (T < TEMP_COMP_T_MAX_C))
+        {
+            if (g_tcomp_valid == 0U)
+            {
+                g_tcomp_T = T;
+                g_tcomp_valid = 1U;
+            }
+            else
+            {
+                g_tcomp_T += TEMP_COMP_T_LPF_K * (T - g_tcomp_T);
+            }
+        }
+    }
+
+    if ((g_filter_tuning.temp_comp == 0U) || (g_tcomp_valid == 0U))
+        return;
+
+    dT = g_tcomp_T - TEMP_COMP_T0_C;
+    imu->gx -= TEMP_COMP_GX_RAD_S_PER_C * dT;
+    imu->gy -= TEMP_COMP_GY_RAD_S_PER_C * dT;
+    imu->gz -= TEMP_COMP_GZ_RAD_S_PER_C * dT;
+    /* Accel chi doi o mau co accel moi (IMU_PopSample giu gia tri cu o mau
+     * chi-gyro) -> bu moi mau se tru chong nhieu lan */
+    if (imu_mode >= 1U)
+    {
+        imu->ax -= TEMP_COMP_AX_M_S2_PER_C * dT;
+        imu->ay -= TEMP_COMP_AY_M_S2_PER_C * dT;
+        imu->az -= TEMP_COMP_AZ_M_S2_PER_C * dT;
+    }
+}
+
+float Controller_GetTempCompT(void)
+{
+    return (g_tcomp_valid != 0U) ? g_tcomp_T : NAN;
 }
 
 const FilterTuning_t *Controller_GetFilterTuning(void)
