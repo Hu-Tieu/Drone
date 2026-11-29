@@ -70,7 +70,7 @@ static void reset_sensor_and_control_state(void)
   MotorOutput_Write(&sys.signals.u_esc);
 
   imu_status = IMU_Reinitialize(&sys.sensor.imu);
-  adc_status = ADC_Reinitialize();
+  adc_status = Battery_Reinit();
 
   if (imu_status == HAL_OK)
   {
@@ -126,10 +126,10 @@ void App_Init(void)
 {
   PWM_Init();
   IMU_Init();
-  Calib_Accel(&sys.sensor.imu);
+  IMU_CalibAccel(&sys.sensor.imu);
   TOF_Init();
   Receiver_Init(&g_receiver, &huart5);
-  ADC_Init();
+  Battery_Init();
   NRF24_Init();
   GPS_Init(&huart1);
   NRF24_BindControlSystem(&sys);

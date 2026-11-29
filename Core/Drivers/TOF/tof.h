@@ -14,6 +14,6 @@ int32_t TOF_Init(void);
 int32_t TOF_Reinitialize(void);
 uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit);
 #define TOF_PENDING             (2U)
-uint8_t TOF_distance(long *distance);
+uint8_t TOF_Read(long *distance);
 
 #endif

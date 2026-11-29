@@ -50,8 +50,8 @@ typedef enum {
  *                            API
  * ============================================================ */
 void    PWM_Init(void);
-void    PWM_ESC_Calib(void);
-void    PWM_Motor_Write_All(uint32_t FL_Motor, uint32_t FR_Motor, uint32_t BL_Motor, uint32_t BR_Motor);
+void    PWM_CalibESC(void);
+void    PWM_WriteAll(uint32_t FL_Motor, uint32_t FR_Motor, uint32_t BL_Motor, uint32_t BR_Motor);
 
 uint8_t PWM_SetMotorMap(const uint8_t channel_1based[MOTOR_IDX_COUNT]);
 void    PWM_GetMotorMap(uint8_t channel_1based[MOTOR_IDX_COUNT]);

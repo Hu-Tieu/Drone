@@ -144,7 +144,7 @@ bool Receiver_ProcessIBUS(Receiver_HandleTypeDef *hrx,
     return got_frame;
 }
 
-SystemMode_t Receiver_Decode_CH45(const IBUS_ChannelData *ch)
+SystemMode_t Receiver_DecodeMode(const IBUS_ChannelData *ch)
 {
     if (ch == NULL)
         return SYSTEM_MODE_SAFETY;

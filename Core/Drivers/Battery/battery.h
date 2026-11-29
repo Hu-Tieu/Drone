@@ -9,17 +9,17 @@
  * ============================================================ */
 
 #define ADC_BUFFER_LENGTH     512U
-#define ADC_FILTER_ALPHA      0.1f
-#define ADC_CHANNEL_VBAT_HALF 0U
-#define ADC_CHANNEL_VBAT_FULL 1U
+#define BATTERY_LPF_ALPHA      0.1f
+#define BATTERY_BUF_HALF 0U
+#define BATTERY_BUF_FULL 1U
 #define R_TOP                 4.59f
 #define R_BOTTOM              0.99f
 /* ============================================================
  *                            API
  * ============================================================ */
 
-void ADC_Init(void);
-HAL_StatusTypeDef ADC_Reinitialize(void);
-void ADC_GetVbat(float *vbat, uint8_t channel);
+void Battery_Init(void);
+HAL_StatusTypeDef Battery_Reinit(void);
+void Battery_Read(float *vbat, uint8_t channel);
 
 #endif

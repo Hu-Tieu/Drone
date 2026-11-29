@@ -225,12 +225,12 @@ typedef struct {
 #define theta_alpha  0.95f
 #define gamma_alpha  0.96f
 
-void bmx160_init(void);
-void Read_Gyro(IMU_Data_t *imu_data);
-void Read_Accel(IMU_Data_t *imu_data);
-void Read_Magnetic(IMU_Data_t *imu_data);
-void Read_Magnetic_Blocking(IMU_Data_t *imu_data);
-void Calib_Accel(IMU_Data_t *imu);
+void IMU_InitBmx160(void);
+void IMU_ReadGyro(IMU_Data_t *imu_data);
+void IMU_ReadAccel(IMU_Data_t *imu_data);
+void IMU_ReadMag(IMU_Data_t *imu_data);
+void IMU_ReadMagBlocking(IMU_Data_t *imu_data);
+void IMU_CalibAccel(IMU_Data_t *imu);
 HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag);
 uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode);
 
@@ -246,8 +246,8 @@ typedef struct {
     uint32_t bus_recoveries;
 } IMU_QueueStats_t;
 extern IMU_QueueStats_t imu_queue_stats;
-void bmp388_init(void);
-void Read_Barometer(Baro_Data_t *baro);
+void IMU_InitBmp388(void);
+void IMU_ReadBaro(Baro_Data_t *baro);
 void IMU_Init(void);
 HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data);
 uint32_t IMU_MsSinceLastSample(void);

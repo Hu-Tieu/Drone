@@ -267,7 +267,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      *                    BARO READ + LPF 50Hz
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
-        Read_Barometer(&sys->sensor.baro);
+        IMU_ReadBaro(&sys->sensor.baro);
         Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);
     }
      /* ============================================================
@@ -289,12 +289,12 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
 
 static void handle_vbat_half(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    ADC_GetVbat(&sys->sensor.battery, ADC_CHANNEL_VBAT_HALF);
+    Battery_Read(&sys->sensor.battery, BATTERY_BUF_HALF);
     BatteryMonitor_Update(sys->sensor.battery);
 }
 static void handle_vbat_full(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    ADC_GetVbat(&sys->sensor.battery, ADC_CHANNEL_VBAT_FULL);
+    Battery_Read(&sys->sensor.battery, BATTERY_BUF_FULL);
     BatteryMonitor_Update(sys->sensor.battery);
 }
 
@@ -306,7 +306,7 @@ static void handle_rf24(SchedulerContext_t *ctx) {
 static void handle_receiver(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     if (Receiver_ProcessIBUS(&g_receiver, &sys->sensor.ibus)) {
-        SystemMode_t requested_mode = Receiver_Decode_CH45(&sys->sensor.ibus);
+        SystemMode_t requested_mode = Receiver_DecodeMode(&sys->sensor.ibus);
         FlightMode_HandleRequest(sys, requested_mode);
         Setpoint_FromReceiver(&sys->sensor, &sys->signals, FlightMode_Get());
     }
@@ -321,7 +321,7 @@ static void handle_gps(SchedulerContext_t *ctx) {
 static void handle_tof(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     const uint32_t c0 = Diag_Cycles();
-    uint8_t sample_valid = TOF_distance(&tof_last_distance_mm);
+    uint8_t sample_valid = TOF_Read(&tof_last_distance_mm);
     const uint32_t dc = DWT->CYCCNT - c0;
     Diag_RecordTofRead(dc);
     if (sample_valid == TOF_PENDING)

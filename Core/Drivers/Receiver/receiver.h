@@ -18,7 +18,7 @@ typedef struct
 
 #include "main.h"
 
-SystemMode_t Receiver_Decode_CH45(const IBUS_ChannelData *ch);
+SystemMode_t Receiver_DecodeMode(const IBUS_ChannelData *ch);
 
 #define IBUS_LINK_TIMEOUT_MS   100U
 

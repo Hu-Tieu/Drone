@@ -138,7 +138,7 @@ uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
     return (ret == BSP_ERROR_NONE) ? 1U : 0U;
 }
 
-uint8_t TOF_distance(long *distance)
+uint8_t TOF_Read(long *distance)
 {
     int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
 

@@ -301,7 +301,7 @@ static void bmm150_read_trim(BMX160_t *t) {
     t->trim.dig_xy1 = buf[1];
 }
 
-void bmp388_init(void) {
+void IMU_InitBmp388(void) {
     uint8_t cmd;
 
     cmd = 0x00U;
@@ -440,12 +440,12 @@ static void imu_apply_baro(Baro_Data_t *baro, const uint8_t *data)
     baro->seq++;
 }
 
-void Read_Barometer(Baro_Data_t *baro)
+void IMU_ReadBaro(Baro_Data_t *baro)
 {
     (void)baro_start_read_dma(baro);
 }
 
-void bmx160_init(void) {
+void IMU_InitBmx160(void) {
     HAL_I2C_DeInit(hi2c3_IMU);
     I2C_BusRecovery();
     HAL_I2C_Init(hi2c3_IMU);
@@ -658,8 +658,8 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
 
 void IMU_Init(void) {
     Timebase_Init();
-    bmx160_init();
-    bmp388_init();
+    IMU_InitBmx160();
+    IMU_InitBmp388();
     g_last_sample_ms = HAL_GetTick();
 }
 
@@ -773,11 +773,11 @@ HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
     if (device_id != 0x50U)
         return HAL_ERROR;
 
-    Calib_Accel(imu_data);
+    IMU_CalibAccel(imu_data);
     return HAL_OK;
 }
 
-void Calib_Accel(IMU_Data_t *imu)
+void IMU_CalibAccel(IMU_Data_t *imu)
 {
     uint8_t buf[BMX160_ACCEL_LEN];
     const int N = ACCEL_CALIB_SAMPLES;
@@ -802,7 +802,7 @@ void Calib_Accel(IMU_Data_t *imu)
     imu->ay = tmp.ay;
     imu->az = tmp.az;
 }
-void Read_Gyro(IMU_Data_t *imu)
+void IMU_ReadGyro(IMU_Data_t *imu)
 {
     (void)imu_start_read_dma(IMU_DMA_REQ_GYRO,
                              BMX160_REG_GYRO_DATA_0,
@@ -811,7 +811,7 @@ void Read_Gyro(IMU_Data_t *imu)
                              imu);
 }
 
-void Read_Accel(IMU_Data_t *imu_data)
+void IMU_ReadAccel(IMU_Data_t *imu_data)
 {
     (void)imu_start_read_dma(IMU_DMA_REQ_ACCEL,
                              BMX160_REG_ACCEL_DATA_0,
@@ -820,7 +820,7 @@ void Read_Accel(IMU_Data_t *imu_data)
                              imu_data);
 }
 
-void Read_Magnetic(IMU_Data_t *imu_data)
+void IMU_ReadMag(IMU_Data_t *imu_data)
 {
     (void)imu_start_read_dma(IMU_DMA_REQ_MAG,
                              BMX160_REG_MAG_DATA_0,
@@ -829,7 +829,7 @@ void Read_Magnetic(IMU_Data_t *imu_data)
                              imu_data);
 }
 
-void Read_Magnetic_Blocking(IMU_Data_t *imu_data)
+void IMU_ReadMagBlocking(IMU_Data_t *imu_data)
 {
     uint8_t buf[BMX160_MAG_LEN];
 

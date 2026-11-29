@@ -53,16 +53,16 @@ void PWM_Init(void)
 /* ============================================================
  *                         RC COMMAND
  * ============================================================ */
-void PWM_ESC_Calib(void)
+void PWM_CalibESC(void)
 {
-    PWM_Motor_Write_All(CCR_MAX, CCR_MAX, CCR_MAX, CCR_MAX);
+    PWM_WriteAll(CCR_MAX, CCR_MAX, CCR_MAX, CCR_MAX);
     HAL_Delay(3000);
 
-    PWM_Motor_Write_All(CCR_MIN, CCR_MIN, CCR_MIN, CCR_MIN);
+    PWM_WriteAll(CCR_MIN, CCR_MIN, CCR_MIN, CCR_MIN);
     HAL_Delay(6000);
 }
 
-void PWM_Motor_Write_All(uint32_t FL_Motor, uint32_t FR_Motor, uint32_t BL_Motor, uint32_t BR_Motor)
+void PWM_WriteAll(uint32_t FL_Motor, uint32_t FR_Motor, uint32_t BL_Motor, uint32_t BR_Motor)
 {
     *channel_ccr[motor_map[MOTOR_FL]] = FL_Motor;
     *channel_ccr[motor_map[MOTOR_FR]] = FR_Motor;

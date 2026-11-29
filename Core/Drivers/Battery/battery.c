@@ -11,13 +11,13 @@ static float vbat_filtered = 0.0f;
  *                            INIT
  * ============================================================ */
 
-void ADC_Init(void)
+void Battery_Init(void)
 {
     HAL_TIM_Base_Start(&htim8);
     HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, ADC_BUFFER_LENGTH);
 }
 
-HAL_StatusTypeDef ADC_Reinitialize(void)
+HAL_StatusTypeDef Battery_Reinit(void)
 {
     HAL_StatusTypeDef status;
 
@@ -43,7 +43,7 @@ HAL_StatusTypeDef ADC_Reinitialize(void)
  *                          PROCESS
  * ============================================================ */
 
-void ADC_GetVbat(float *vbat, uint8_t channel)
+void Battery_Read(float *vbat, uint8_t channel)
 {
     if (vbat == NULL) return;
     if (channel > 1) return;
@@ -73,8 +73,8 @@ void ADC_GetVbat(float *vbat, uint8_t channel)
     float vbat_new = raw_vbat_avg * vdda * adc_scale;
 
     vbat_filtered =
-        (1.0f - ADC_FILTER_ALPHA) * vbat_filtered +
-        ADC_FILTER_ALPHA * vbat_new;
+        (1.0f - BATTERY_LPF_ALPHA) * vbat_filtered +
+        BATTERY_LPF_ALPHA * vbat_new;
 
     *vbat = vbat_filtered;
 }

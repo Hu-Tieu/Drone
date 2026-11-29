@@ -51,5 +51,5 @@ void MotorOutput_Write(MotorCommand_t *u_esc) {
     uint16_t ccr_bl = (uint16_t)(u_bl * (CCR_MAX - CCR_MIN) + CCR_MIN);
     uint16_t ccr_br = (uint16_t)(u_br * (CCR_MAX - CCR_MIN) + CCR_MIN);
 
-    PWM_Motor_Write_All(ccr_fl, ccr_fr, ccr_bl, ccr_br);
+    PWM_WriteAll(ccr_fl, ccr_fr, ccr_bl, ccr_br);
 }
