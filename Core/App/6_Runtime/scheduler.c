@@ -168,12 +168,9 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
                 Scheduler_SetFlagWithTimestamp(FLAG_RF24_IRQ);
     }
     if (GPIO_Pin == VL53CX_IRQ_Pin)
-  {
-      if (tof_enabled)
-      {
+    {
         Scheduler_SetFlagWithTimestamp(FLAG_VL53CX_IRQ);
-      }
-  }
+    }
 }
 
 /* ============================================================

@@ -5,7 +5,7 @@
 
 static uint8_t vbat_low = 1U;
 
-uint8_t Scheduler_IsVbatLow(void)
+uint8_t BatteryMonitor_IsLow(void)
 {
     return vbat_low;
 }

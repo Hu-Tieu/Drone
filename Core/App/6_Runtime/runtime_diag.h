@@ -11,7 +11,7 @@ typedef struct {
     float    gyro_vib_rms;
     float    accel_vib_rms;
 } SchedulerDiag_t;
-void Scheduler_DiagSnapshot(SchedulerDiag_t *out);
+void Diag_Snapshot(SchedulerDiag_t *out);
 
 static inline uint32_t Diag_Cycles(void)
 {

@@ -67,7 +67,7 @@ typedef struct {
 } AltitudeEstimator_t;
 
 /* ============================================================
- * Altitude (goi o VELOCITY_LOOP_HZ, sau Convert_BodyToWorld)
+ * Altitude (goi o VELOCITY_LOOP_HZ, sau Attitude_BodyToWorld)
  * ============================================================ */
 void AltEst_Reset(AltitudeEstimator_t *e);
 void AltEst_Update(ControlSystem_t *sys);

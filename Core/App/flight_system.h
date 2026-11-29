@@ -91,6 +91,6 @@ struct ControlSystem_t {
     AltHold_t alt_hold;
 };
 
-void Controller_Init(ControlSystem_t *sys);
+void FlightSystem_Init(ControlSystem_t *sys);
 
 #endif

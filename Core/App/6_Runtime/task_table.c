@@ -100,7 +100,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     const uint32_t t_sample = sys->sensor.imu.t_cyc;
     gyro_pipeline_count++;
 
-    Controller_ApplyTempComp(sys, imu_mode);
+    Prefilter_ApplyTempComp(sys, imu_mode);
 
     sys->state.dt_gyro = loop_clock_dt(&clk_gyro, t_sample, 1.0f / (float)GYRO_UPDATE_HZ);
     if (sys->state.dt_gyro > IMU_GAP_RATIO / (float)GYRO_UPDATE_HZ)
@@ -110,32 +110,32 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      *                       GYRO LPF 800Hz
      * ============================================================ */
 
-     Gyro_LPF(&sys->sensor, &sys->state, &sys->estimator, &sys->gyro_lpf);
+     Prefilter_Gyro(&sys->sensor, &sys->state, &sys->estimator, &sys->gyro_lpf);
      {
          const float dx = sys->sensor.imu.gx - (sys->state.omega_body.x + sys->state.rate_offset.x);
          const float dy = sys->sensor.imu.gy - (sys->state.omega_body.y + sys->state.rate_offset.y);
          const float dz = sys->sensor.imu.gz - (sys->state.omega_body.z + sys->state.rate_offset.z);
          Diag_AddGyroResidual(dx, dy, dz);
      }
-     Estimator_Angle(&sys->state, &sys->estimator, GYRO_ANGLE);
+     Attitude_Update(&sys->state, &sys->estimator, GYRO_ANGLE);
 
     uint8_t pid_active = FlightMode_PidEnabled(sys);
     if (pid_active != pid_active_last_tick)
     {
-        Rate_PID_Reset(&sys->rate_ctrl);
-        Angle_PID_Reset(&sys->angle_ctrl);
-        Torque_PID_Reset(&sys->signals.torque_pid);
+        RateCtrl_Reset(&sys->rate_ctrl);
+        AngleCtrl_Reset(&sys->angle_ctrl);
+        RateCtrl_ResetTorque(&sys->signals.torque_pid);
         pid_active_last_tick = pid_active;
     }
 
     GroundDetector_Update(sys, pid_active);
-    if (Scheduler_IsOnGround() != 0U)
+    if (GroundDetector_IsOnGround() != 0U)
         GroundDetector_FreezeIntegrators(sys);
 
-    if (Scheduler_GetMode() == SYSTEM_MODE_SAFETY) {
-        Rate_PID_Reset(&sys->rate_ctrl);
-        Angle_PID_Reset(&sys->angle_ctrl);
-        Torque_PID_Reset(&sys->signals.torque_pid);
+    if (FlightMode_Get() == SYSTEM_MODE_SAFETY) {
+        RateCtrl_Reset(&sys->rate_ctrl);
+        AngleCtrl_Reset(&sys->angle_ctrl);
+        RateCtrl_ResetTorque(&sys->signals.torque_pid);
 
         sys->signals.rate_sp.p = 0.0f;
         sys->signals.rate_sp.q = 0.0f;
@@ -149,8 +149,8 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
         sys->rate_ctrl.q.prev_error = 0.0f;
         sys->rate_ctrl.r.prev_error = 0.0f;
 
-        ESC_Force(&sys->signals.u_esc);
-        ESC_Output(&sys->signals.u_esc);
+        MotorOutput_SetZero(&sys->signals.u_esc);
+        MotorOutput_Write(&sys->signals.u_esc);
     }
 
     /* ============================================================
@@ -158,49 +158,49 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ============================================================ */
     if ( (gyro_pipeline_count % (GYRO_UPDATE_HZ / RATE_LOOP_HZ)) == 0U) {
         sys->state.dt_rate = loop_clock_dt(&clk_rate, t_sample, 1.0f / (float)RATE_LOOP_HZ);
-        if ((Scheduler_GetMode() == SYSTEM_MODE_TEST) && (PWM_MotorTest_Run(HAL_GetTick()) != 0U))
+        if ((FlightMode_Get() == SYSTEM_MODE_TEST) && (PWM_MotorTest_Run(HAL_GetTick()) != 0U))
         {
         }
-        else if (Scheduler_GetMode() == SYSTEM_MODE_TEST)
+        else if (FlightMode_Get() == SYSTEM_MODE_TEST)
         {
             float raw_thrust = sys->sensor.ibus.channel[2];
             sys->signals.u_esc.fl = raw_thrust;
             sys->signals.u_esc.fr = raw_thrust;
             sys->signals.u_esc.bl = raw_thrust;
             sys->signals.u_esc.br = raw_thrust;
-            ESC_Output(&sys->signals.u_esc);
+            MotorOutput_Write(&sys->signals.u_esc);
         }
         else if (FlightMode_PidEnabled(sys))
         {
-            Controller_Rate_Loop(&sys->rate_ctrl, &sys->state,&sys->signals.torque_pid, &sys->signals.rate_sp);
+            RateCtrl_Update(&sys->rate_ctrl, &sys->state,&sys->signals.torque_pid, &sys->signals.rate_sp);
 
-            const float thrust_mix = Control_TiltCompensatedThrust(sys);
-            Controller_ComputeTorqueTotal(sys, thrust_mix);
-            Motor_Mixer(&sys->signals.torque_total, thrust_mix,
+            const float thrust_mix = Command_TiltCompensatedThrust(sys);
+            Command_ComputeTorqueTotal(sys, thrust_mix);
+            Mixer_Compute(&sys->signals.torque_total, thrust_mix,
                         &sys->signals.motor_desired);
 
-            Motor_Inverse_Model(&sys->signals.motor_desired,&sys->signals.u_esc, sys->sensor.battery);
+            MotorOutput_InverseModel(&sys->signals.motor_desired,&sys->signals.u_esc, sys->sensor.battery);
 
-            ESC_Output(&sys->signals.u_esc);
+            MotorOutput_Write(&sys->signals.u_esc);
         }
         else
         {
-            Rate_PID_Reset(&sys->rate_ctrl);
-            Angle_PID_Reset(&sys->angle_ctrl);
-            Torque_PID_Reset(&sys->signals.torque_pid);
+            RateCtrl_Reset(&sys->rate_ctrl);
+            AngleCtrl_Reset(&sys->angle_ctrl);
+            RateCtrl_ResetTorque(&sys->signals.torque_pid);
             sys->signals.rate_sp.p = 0.0f;
             sys->signals.rate_sp.q = 0.0f;
             sys->signals.rate_sp.r = 0.0f;
 
-            if ((Scheduler_GetMode() == SYSTEM_MODE_IDLE) || (Scheduler_GetMode() == SYSTEM_MODE_FLIGHT))
+            if ((FlightMode_Get() == SYSTEM_MODE_IDLE) || (FlightMode_Get() == SYSTEM_MODE_FLIGHT))
             {
-                Motor_Mixer(&sys->signals.torque_pid,
+                Mixer_Compute(&sys->signals.torque_pid,
                             sys->signals.thrust_sp,
                             &sys->signals.motor_desired);
-                Motor_Inverse_Model(&sys->signals.motor_desired,
+                MotorOutput_InverseModel(&sys->signals.motor_desired,
                                     &sys->signals.u_esc,
                                     sys->sensor.battery);
-                ESC_Output(&sys->signals.u_esc);
+                MotorOutput_Write(&sys->signals.u_esc);
             }
         }
 
@@ -213,7 +213,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (imu_mode >= 1U) {
         sys->state.dt_accel = loop_clock_dt(&clk_accel, t_sample, 1.0f / (float)ACCEL_UPDATE_HZ);
 
-        Accel_LPF(&sys->sensor, &sys->state,&sys->estimator, &sys->accel_lpf);
+        Prefilter_Accel(&sys->sensor, &sys->state,&sys->estimator, &sys->accel_lpf);
         {
             const float dx = sys->sensor.imu.ax - (sys->state.accel_body.x + sys->state.accel_offset.x);
             const float dy = sys->sensor.imu.ay - (sys->state.accel_body.y + sys->state.accel_offset.y);
@@ -221,7 +221,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
             Diag_AddAccelResidual(dx, dy, dz);
         }
         sys->state.total_thrust = sys->signals.thrust_sp;
-        Estimator_Angle(&sys->state, &sys->estimator, ACCEL_ANGLE);
+        Attitude_Update(&sys->state, &sys->estimator, ACCEL_ANGLE);
     }
 
     /* ============================================================
@@ -233,11 +233,11 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (FlightMode_GetConfig()->enable_angle &&
         FlightMode_PidEnabled(sys) &&
         angle_tick) {
-        Controller_Angle_Loop(&sys->angle_ctrl, &sys->state, &sys->signals.angle_sp, &sys->signals.rate_sp);
+        AngleCtrl_Update(&sys->angle_ctrl, &sys->state, &sys->signals.angle_sp, &sys->signals.rate_sp);
     }
     else if (FlightMode_GetConfig()->enable_angle && !FlightMode_PidEnabled(sys))
     {
-        Angle_PID_Reset(&sys->angle_ctrl);
+        AngleCtrl_Reset(&sys->angle_ctrl);
         sys->signals.rate_sp.p = 0.0f;
         sys->signals.rate_sp.q = 0.0f;
     }
@@ -248,17 +248,17 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / VELOCITY_LOOP_HZ)) == 0U) {
         sys->state.dt_velocity = loop_clock_dt(&clk_velocity, t_sample,
                                                1.0f / (float)VELOCITY_LOOP_HZ);
-        Convert_BodyToWorld(&sys->state);
+        Attitude_BodyToWorld(&sys->state);
         AltEst_Update(sys);
 
         const uint8_t alt_hold_allow =
-            (uint8_t)((Scheduler_GetMode() == SYSTEM_MODE_FLIGHT) &&
+            (uint8_t)((FlightMode_Get() == SYSTEM_MODE_FLIGHT) &&
                       (FlightMode_GetConfig()->enable_velocity != 0U) &&
-                      (Scheduler_IsOnGround() == 0U) &&
+                      (GroundDetector_IsOnGround() == 0U) &&
                       (FlightMode_PidEnabled(sys) != 0U));
         const uint8_t alt_airborne =
-            (uint8_t)(((Scheduler_GetMode() == SYSTEM_MODE_FLIGHT) || (Scheduler_GetMode() == SYSTEM_MODE_IDLE)) &&
-                      (Scheduler_IsOnGround() == 0U) &&
+            (uint8_t)(((FlightMode_Get() == SYSTEM_MODE_FLIGHT) || (FlightMode_Get() == SYSTEM_MODE_IDLE)) &&
+                      (GroundDetector_IsOnGround() == 0U) &&
                       (FlightMode_PidEnabled(sys) != 0U));
         AltHold_Update(sys, alt_hold_allow, alt_airborne);
     }
@@ -268,15 +268,15 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
         Read_Barometer(&sys->sensor.baro);
-        Barometer_LPF(&sys->sensor, &sys->state, &sys->estimator, &sys->baro_lpf);
+        Prefilter_Baro(&sys->sensor, &sys->state, &sys->estimator, &sys->baro_lpf);
     }
      /* ============================================================
       *                        MAG LPF 25Hz
       * ============================================================ */
     if (imu_mode == 2U)
     {
-        Mag_LPF(&sys->sensor, &sys->state,&sys->estimator, &sys->mag_lpf);
-        Estimator_Angle(&sys->state, &sys->estimator, MAG_ANGLE);
+        Prefilter_Mag(&sys->sensor, &sys->state,&sys->estimator, &sys->mag_lpf);
+        Attitude_Update(&sys->state, &sys->estimator, MAG_ANGLE);
     }
     /* ============================================================
      *                     POSITION LOOP 25Hz
@@ -284,7 +284,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (FlightMode_GetConfig()->enable_position && (gyro_pipeline_count % (GYRO_UPDATE_HZ / POSITION_LOOP_HZ)) == 0U) {
     }
 
-    Controller_ProcessResetCalibration(sys);
+    Calibration_Process(sys);
 }
 
 static void handle_vbat_half(SchedulerContext_t *ctx) {
@@ -308,42 +308,40 @@ static void handle_receiver(SchedulerContext_t *ctx) {
     if (Receiver_ProcessIBUS(&g_receiver, &sys->sensor.ibus)) {
         SystemMode_t requested_mode = Receiver_Decode_CH45(&sys->sensor.ibus);
         FlightMode_HandleRequest(sys, requested_mode);
-        Receiver_Mapping(&sys->sensor, &sys->signals, Scheduler_GetMode());
+        Setpoint_FromReceiver(&sys->sensor, &sys->signals, FlightMode_Get());
     }
 }
 
 static void handle_gps(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     if (GPS_Process(&sys->sensor.gps) != 0U)
-        GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(Scheduler_GetMode() >= SYSTEM_MODE_TEST));
+        GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(FlightMode_Get() >= SYSTEM_MODE_TEST));
 }
 
 static void handle_tof(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    if (tof_enabled) {
-        const uint32_t c0 = Diag_Cycles();
-        uint8_t sample_valid = TOF_distance(&tof_last_distance_mm);
-        const uint32_t dc = DWT->CYCCNT - c0;
-        Diag_RecordTofRead(dc);
-        if (sample_valid == TOF_PENDING)
-            return;
-        uint16_t epoch = (uint16_t)(tof_sample_sequence & 0x4000U);
-        uint16_t sample_count = (uint16_t)((tof_sample_sequence + 1U) & 0x3FFFU);
-        tof_sample_sequence = (uint16_t)(epoch | sample_count |
-            (sample_valid != 0U ? 0x8000U : 0U));
-        sys->sensor.distance = tof_last_distance_mm;
-    }
+    const uint32_t c0 = Diag_Cycles();
+    uint8_t sample_valid = TOF_distance(&tof_last_distance_mm);
+    const uint32_t dc = DWT->CYCCNT - c0;
+    Diag_RecordTofRead(dc);
+    if (sample_valid == TOF_PENDING)
+        return;
+    uint16_t epoch = (uint16_t)(tof_sample_sequence & 0x4000U);
+    uint16_t sample_count = (uint16_t)((tof_sample_sequence + 1U) & 0x3FFFU);
+    tof_sample_sequence = (uint16_t)(epoch | sample_count |
+        (sample_valid != 0U ? 0x8000U : 0U));
+    sys->sensor.distance = tof_last_distance_mm;
 }
 
 static void handle_lower(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     (void)Receiver_CheckLink(&g_receiver);
-    (void)TOF_Watchdog(HAL_GetTick(), (uint8_t)(Scheduler_GetMode() == SYSTEM_MODE_SAFETY));
+    (void)TOF_Watchdog(HAL_GetTick(), (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
     if ((PWM_MotorTest_IsActive() != 0U) &&
-        ((Scheduler_GetMode() != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))
+        ((FlightMode_Get() != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))
         PWM_MotorTest_Stop();
-    GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(Scheduler_GetMode() >= SYSTEM_MODE_TEST));
-    GPS_ServiceConfig((uint8_t)(Scheduler_GetMode() == SYSTEM_MODE_SAFETY));
+    GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(FlightMode_Get() >= SYSTEM_MODE_TEST));
+    GPS_ServiceConfig((uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
 }
 
 /* ============================================================

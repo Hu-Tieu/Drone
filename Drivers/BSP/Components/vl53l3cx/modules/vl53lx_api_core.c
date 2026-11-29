@@ -153,10 +153,7 @@ void HAL_FMPI2C_MemRxCpltCallback(FMPI2C_HandleTypeDef *hfmpi2c)
 {
 	if ((hfmpi2c == &hfmpi2c1) && (vl53lx_hist_dma_active != 0U)) {
 		vl53lx_hist_dma_done = 1U;
-		if (tof_enabled)
-		{
-			Scheduler_SetFlagFromISR(FLAG_VL53CX_IRQ);
-		}
+		Scheduler_SetFlagFromISR(FLAG_VL53CX_IRQ);
 	}
 }
 
@@ -168,10 +165,7 @@ void HAL_FMPI2C_ErrorCallback(FMPI2C_HandleTypeDef *hfmpi2c)
 	}
 	if ((hfmpi2c == &hfmpi2c1) && (vl53lx_hist_dma_active != 0U)) {
 		vl53lx_hist_dma_error = 1U;
-		if (tof_enabled)
-		{
-			Scheduler_SetFlagFromISR(FLAG_VL53CX_IRQ);
-		}
+		Scheduler_SetFlagFromISR(FLAG_VL53CX_IRQ);
 	}
 }
 

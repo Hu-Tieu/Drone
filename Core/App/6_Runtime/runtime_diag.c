@@ -6,7 +6,7 @@
 #include <math.h>
 
 /* ============================================================
- * Chan doan (telemetry Packet5, xem Scheduler_DiagSnapshot)
+ * Chan doan (telemetry Packet5, xem Diag_Snapshot)
  * ============================================================ */
 static uint32_t diag_loop_max_cyc = 0U;
 static uint8_t  diag_loop_max_task = 0U;
@@ -52,7 +52,7 @@ static uint16_t diag_cyc_to_us(uint32_t cyc)
     return (uint16_t)((us > 65535U) ? 65535U : us);
 }
 
-void Scheduler_DiagSnapshot(SchedulerDiag_t *out)
+void Diag_Snapshot(SchedulerDiag_t *out)
 {
     out->loop_max_us = diag_cyc_to_us(diag_loop_max_cyc);
     out->loop_max_task = diag_loop_max_task;

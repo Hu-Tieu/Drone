@@ -33,7 +33,7 @@ static void apply_angle_trim(ControlSystem_t *sys)
     sys->state.euler.y = wrap_pi(sys->estimator.theta.angle + sys->state.euler_offset.y);
 }
 
-void Controller_ApplyAccelCalibration(ControlSystem_t *sys, const float offset_m_s2[3],
+void Calibration_ApplyAccelOffset(ControlSystem_t *sys, const float offset_m_s2[3],
                                       float trim_roll_rad, float trim_pitch_rad,
                                       uint8_t capture_trim)
 {
@@ -73,11 +73,11 @@ void Controller_ApplyAccelCalibration(ControlSystem_t *sys, const float offset_m
     if ((offset_changed != 0U) || (capture_trim != 0U))
     {
         sys->reset_calib.angle_active = 0U;
-        Controller_RequestAngleReset(sys);
+        Calibration_RequestAngle(sys);
     }
 }
 
-void Controller_RequestAngleReset(ControlSystem_t *sys)
+void Calibration_RequestAngle(ControlSystem_t *sys)
 {
     if (sys == NULL)
     {
@@ -109,10 +109,10 @@ void Controller_RequestAngleReset(ControlSystem_t *sys)
     sys->reset_calib.angle_accel_sum_y_raw = 0.0f;
     sys->reset_calib.angle_accel_sum_z_raw = 0.0f;
 
-    Controller_ProcessResetCalibration(sys);
+    Calibration_Process(sys);
 }
 
-void Controller_RequestRateReset(ControlSystem_t *sys)
+void Calibration_RequestRate(ControlSystem_t *sys)
 {
     if (sys == NULL)
     {
@@ -130,10 +130,10 @@ void Controller_RequestRateReset(ControlSystem_t *sys)
     sys->reset_calib.rate_sum_q = 0.0f;
     sys->reset_calib.rate_sum_r = 0.0f;
 
-    Controller_ProcessResetCalibration(sys);
+    Calibration_Process(sys);
 }
 
-void Controller_ProcessResetCalibration(ControlSystem_t *sys)
+void Calibration_Process(ControlSystem_t *sys)
 {
     if (sys == NULL)
     {
@@ -141,7 +141,7 @@ void Controller_ProcessResetCalibration(ControlSystem_t *sys)
     }
 
     if ((sys->reset_calib.angle_active || sys->reset_calib.rate_active) &&
-        (Controller_GetFilterTuning()->temp_comp != 0U) && (Controller_TempCompReady() == 0U))
+        (FilterParams_Get()->temp_comp != 0U) && (Prefilter_TempCompReady() == 0U))
     {
         static uint16_t s_tcomp_wait = 0U;
         if (s_tcomp_wait < CALIB_TCOMP_WAIT_SAMPLES)
@@ -181,7 +181,7 @@ void Controller_ProcessResetCalibration(ControlSystem_t *sys)
                 const float g_now = sqrtf(accel_raw_avg_x * accel_raw_avg_x +
                                           accel_raw_avg_y * accel_raw_avg_y +
                                           accel_raw_avg_z * accel_raw_avg_z);
-                if ((Scheduler_IsOnGround() != 0U) &&
+                if ((GroundDetector_IsOnGround() != 0U) &&
                     (g_now > 0.8f * GRAVITY) && (g_now < 1.2f * GRAVITY))
                 {
                     sys->sensor.imu.g_est = g_now;

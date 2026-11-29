@@ -11,14 +11,14 @@ static inline float clamp(float duty)
     return (duty < 0.0f) ? 0.0f : (duty > 1.0f) ? 1.0f : duty;
 }
 
-void ESC_Force(MotorCommand_t *u_esc) {
+void MotorOutput_SetZero(MotorCommand_t *u_esc) {
     u_esc->fl = 0.0f;
     u_esc->fr = 0.0f;
     u_esc->bl = 0.0f;
     u_esc->br = 0.0f;
 }
 
-void Motor_Inverse_Model(MotorCommand_t *motor_desired,
+void MotorOutput_InverseModel(MotorCommand_t *motor_desired,
                          MotorCommand_t *u_esc,
                          float Vbat)
 {
@@ -40,7 +40,7 @@ void Motor_Inverse_Model(MotorCommand_t *motor_desired,
     u_esc->br = safe_divf(u_br, Vbat, VBAT_MIN);
 }
 
-void ESC_Output(MotorCommand_t *u_esc) {
+void MotorOutput_Write(MotorCommand_t *u_esc) {
     float u_fl = clamp(u_esc->fl);
     float u_fr = clamp(u_esc->fr);
     float u_bl = clamp(u_esc->bl);

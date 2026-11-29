@@ -31,7 +31,7 @@ typedef struct {
 } AttitudeEstimator_t;
 
 void CF_Init(ComplementaryFilter_t *f, float alpha, float T);
-void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t TYPE);
-void Convert_BodyToWorld(DroneState_t *state);
+void Attitude_Update(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t TYPE);
+void Attitude_BodyToWorld(DroneState_t *state);
 
 #endif

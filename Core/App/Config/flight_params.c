@@ -15,17 +15,17 @@ static FlightTuning_t flight_tuning = {
 };
 static uint8_t flight_tuning_received = 0U;
 
-const FlightTuning_t *Scheduler_GetFlightTuning(void)
+const FlightTuning_t *FlightParams_Get(void)
 {
     return &flight_tuning;
 }
 
-uint8_t Scheduler_FlightTuningReceived(void)
+uint8_t FlightParams_Received(void)
 {
     return flight_tuning_received;
 }
 
-uint8_t Scheduler_SetFlightTuning(const FlightTuning_t *tuning)
+uint8_t FlightParams_Set(const FlightTuning_t *tuning)
 {
     if (tuning == NULL)
         return 0U;

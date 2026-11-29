@@ -9,7 +9,7 @@
 /* ============================================================
  *                          Convert
  * ============================================================ */
-void Receiver_Mapping(DroneSensor_t *sensor, ControlSignals_t *signals, SystemMode_t mode) {
+void Setpoint_FromReceiver(DroneSensor_t *sensor, ControlSignals_t *signals, SystemMode_t mode) {
     float g = (sensor->imu.g_est > 0.1f) ? sensor->imu.g_est : GRAVITY;
 
     if (mode == SYSTEM_MODE_TEST) {
@@ -23,7 +23,7 @@ void Receiver_Mapping(DroneSensor_t *sensor, ControlSignals_t *signals, SystemMo
         signals->rate_sp.p = 0.0f;
         signals->rate_sp.q = 0.0f;
         signals->rate_sp.r = 0.0f;
-        Torque_PID_Reset(&signals->torque_pid);
+        RateCtrl_ResetTorque(&signals->torque_pid);
         signals->u_esc.fl = raw_thrust;
         signals->u_esc.fr = raw_thrust;
         signals->u_esc.bl = raw_thrust;
@@ -45,7 +45,7 @@ void Receiver_Mapping(DroneSensor_t *sensor, ControlSignals_t *signals, SystemMo
         signals->thrust_manual = sensor->ibus.channel[2] * (DRONE_MASS * g) * 2.5f;
         if (signals->alt_hold_active == 0U)
             signals->thrust_sp = signals->thrust_manual;
-        const float max_tilt = Scheduler_GetFlightTuning()->max_tilt_rad;
+        const float max_tilt = FlightParams_Get()->max_tilt_rad;
         signals->angle_sp.roll = (sensor->ibus.channel[0]-0.5f) * 2.0f * max_tilt;
         signals->angle_sp.pitch = -(sensor->ibus.channel[1]-0.5f) * 2.0f * max_tilt;
         signals->rate_sp.r = (sensor->ibus.channel[3]-0.5f) * 2 * M_PI/2;

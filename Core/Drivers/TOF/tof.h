@@ -9,7 +9,6 @@
 extern long tof_last_distance_mm;
 /* Bits 0-13 count ranging events; bit 14 marks ToF reinitialization; bit 15 is validity. */
 extern volatile uint16_t tof_sample_sequence;
-extern volatile uint8_t tof_enabled;
 
 /* Khong co khung do nao ket thuc trong khoang nay -> coi nhu ToF treo
  * (DMA khong callback, mat ngat GPIO, ClearInterrupt loi...). = 6 khung. */

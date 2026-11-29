@@ -24,7 +24,7 @@ typedef struct {
 } MagLPF_t;
 
 /* ============================================================
- *          Bu nhiet IMU (Controller_ApplyTempComp)
+ *          Bu nhiet IMU (Prefilter_ApplyTempComp)
  * ============================================================ */
 #define TEMP_COMP_ENABLE_DEFAULT        1U
 #define TEMP_COMP_T0_C                  30.0f
@@ -41,13 +41,13 @@ typedef struct {
 /* ============================================================
  * Loc thong thap tung cam bien, ghi ket qua vao DroneState_t
  * ============================================================ */
-void Gyro_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator,GyroLPF_t *gyro_lpf);
-void Accel_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, AccelLPF_t *accel_lpf);
-void Mag_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, MagLPF_t *mag_lpf);
-void Barometer_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, FirstOrderLPF_t *baro_lpf);
+void Prefilter_Gyro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator,GyroLPF_t *gyro_lpf);
+void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, AccelLPF_t *accel_lpf);
+void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, MagLPF_t *mag_lpf);
+void Prefilter_Baro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, FirstOrderLPF_t *baro_lpf);
 
-void Controller_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode);
-float Controller_GetTempCompT(void);
-uint8_t Controller_TempCompReady(void);
+void Prefilter_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode);
+float Prefilter_GetTempC(void);
+uint8_t Prefilter_TempCompReady(void);
 
 #endif

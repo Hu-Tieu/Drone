@@ -11,7 +11,7 @@
 static float g_torque_ff_x = 0.0f;
 static float g_torque_ff_y = 0.0f;
 
-uint8_t Controller_SetTorqueFF(float tau_x, float tau_y)
+uint8_t Command_SetTorqueFF(float tau_x, float tau_y)
 {
     if (!(fabsf(tau_x) <= TORQUE_FF_MAX_NM) || !(fabsf(tau_y) <= TORQUE_FF_MAX_NM))
         return 0U;
@@ -20,7 +20,7 @@ uint8_t Controller_SetTorqueFF(float tau_x, float tau_y)
     return 1U;
 }
 
-void Controller_ComputeTorqueTotal(ControlSystem_t *sys, float thrust)
+void Command_ComputeTorqueTotal(ControlSystem_t *sys, float thrust)
 {
     ControlSignals_t *sig = &sys->signals;
     float ratio = thrust / (DRONE_MASS * GRAVITY);
@@ -35,13 +35,13 @@ void Controller_ComputeTorqueTotal(ControlSystem_t *sys, float thrust)
     sig->torque_total.tau_z = sig->torque_pid.tau_z;
 }
 
-float Control_TiltCompensatedThrust(const ControlSystem_t *sys)
+float Command_TiltCompensatedThrust(const ControlSystem_t *sys)
 {
     const float thrust = sys->signals.thrust_sp;
-    if ((Scheduler_IsOnGround() != 0U) || (Scheduler_GetFlightTuning()->tilt_comp_max <= 1.0f))
+    if ((GroundDetector_IsOnGround() != 0U) || (FlightParams_Get()->tilt_comp_max <= 1.0f))
         return thrust;
 
     const float c = cosf(sys->estimator.phi.angle) * cosf(sys->estimator.theta.angle);
-    const float c_min = 1.0f / Scheduler_GetFlightTuning()->tilt_comp_max;
+    const float c_min = 1.0f / FlightParams_Get()->tilt_comp_max;
     return thrust / ((c > c_min) ? c : c_min);
 }

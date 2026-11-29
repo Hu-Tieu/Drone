@@ -22,9 +22,9 @@ typedef struct {
     float    max_tilt_rad;
 } FlightTuning_t;
 
-const FlightTuning_t *Scheduler_GetFlightTuning(void);
-uint8_t Scheduler_SetFlightTuning(const FlightTuning_t *tuning);
-uint8_t Scheduler_FlightTuningReceived(void);
+const FlightTuning_t *FlightParams_Get(void);
+uint8_t FlightParams_Set(const FlightTuning_t *tuning);
+uint8_t FlightParams_Received(void);
 
 float FlightParams_HoverThrust(const ControlSystem_t *sys);
 

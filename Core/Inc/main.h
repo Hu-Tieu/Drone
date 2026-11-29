@@ -53,11 +53,7 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
-/* Dua 4 kenh TIM2 ve CCR_MIN bang thanh ghi (khong dung HAL / RAM co the hong).
- * Goi trong HardFault / Error_Handler: timer PWM van chay khi CPU treo nen
- * neu khong tat, motor giu toc do cuoi mai mai. */
 void Safety_StopMotorsRaw(void);
-/* Nap lai watchdog doc lap (IWDG) */
 void Safety_KickWatchdog(void);
 /* USER CODE END EFP */
 

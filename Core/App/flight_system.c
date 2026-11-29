@@ -6,7 +6,7 @@
 /* ============================================================
  *                 CONTROLLER INITIALIZATION
  * ============================================================ */
-void Controller_Init(ControlSystem_t *sys)
+void FlightSystem_Init(ControlSystem_t *sys)
 {
     /* ============================================================
      *           0. Local Shortcuts (readability layer)
@@ -25,7 +25,7 @@ void Controller_Init(ControlSystem_t *sys)
     const float accele_dt  = 1.0f/200.0f;
     const float mag_dt     = 1.0f/25.0f;
     const float baro_dt    = 1.0f/50.0f;
-    const FilterTuning_t *ft = Controller_GetFilterTuning();
+    const FilterTuning_t *ft = FilterParams_Get();
 
     CF_Init(&est->phi,   ft->cf_alpha_ground, gyro_dt);
     CF_Init(&est->theta, ft->cf_alpha_ground, gyro_dt);
@@ -179,6 +179,6 @@ void Controller_Init(ControlSystem_t *sys)
     sys->reset_calib.rate_sum_q = 0.0f;
     sys->reset_calib.rate_sum_r = 0.0f;
 
-    Controller_RequestAngleReset(sys);
-    Controller_RequestRateReset(sys);
+    Calibration_RequestAngle(sys);
+    Calibration_RequestRate(sys);
 }

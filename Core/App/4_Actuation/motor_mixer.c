@@ -10,7 +10,7 @@
 static float g_kf = KF;
 static uint8_t g_kf_received = 0U;
 
-uint8_t Controller_SetKF(float kf)
+uint8_t Mixer_SetKF(float kf)
 {
     if (!(kf >= KF_ONLINE_MIN) || !(kf <= KF_ONLINE_MAX))
         return 0U;
@@ -19,17 +19,17 @@ uint8_t Controller_SetKF(float kf)
     return 1U;
 }
 
-float Controller_GetKF(void)
+float Mixer_GetKF(void)
 {
     return g_kf;
 }
 
-uint8_t Controller_KFReceived(void)
+uint8_t Mixer_KFReceived(void)
 {
     return g_kf_received;
 }
 
-void Motor_Mixer(Torque_t *torque_total,
+void Mixer_Compute(Torque_t *torque_total,
                  float thrust_sp,
                  MotorCommand_t *motor_desired)
 {

@@ -3,7 +3,7 @@
 
 #include "flight_types.h"
 
-uint8_t Scheduler_IsOnGround(void);
+uint8_t GroundDetector_IsOnGround(void);
 void GroundDetector_Update(const ControlSystem_t *sys, uint8_t pid_active);
 void GroundDetector_FreezeIntegrators(ControlSystem_t *sys);
 

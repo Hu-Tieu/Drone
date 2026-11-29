@@ -22,7 +22,7 @@ typedef struct {
     PID_t yaw;
 } AngleController_t;
 
-void Angle_PID_Reset(AngleController_t *actrl);
-void Controller_Angle_Loop(AngleController_t *actrl, DroneState_t *state, AngleSetpoint_t *angle_sp,RateSetpoint_t *rate_sp);
+void AngleCtrl_Reset(AngleController_t *actrl);
+void AngleCtrl_Update(AngleController_t *actrl, DroneState_t *state, AngleSetpoint_t *angle_sp,RateSetpoint_t *rate_sp);
 
 #endif

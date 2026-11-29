@@ -22,10 +22,10 @@ typedef struct {
 
 #define CALIB_TCOMP_WAIT_SAMPLES        1600U
 
-void Controller_RequestAngleReset(ControlSystem_t *sys);
-void Controller_RequestRateReset(ControlSystem_t *sys);
-void Controller_ProcessResetCalibration(ControlSystem_t *sys);
-void Controller_ApplyAccelCalibration(ControlSystem_t *sys, const float offset_m_s2[3],
+void Calibration_RequestAngle(ControlSystem_t *sys);
+void Calibration_RequestRate(ControlSystem_t *sys);
+void Calibration_Process(ControlSystem_t *sys);
+void Calibration_ApplyAccelOffset(ControlSystem_t *sys, const float offset_m_s2[3],
                                       float trim_roll_rad, float trim_pitch_rad,
                                       uint8_t capture_trim);
 

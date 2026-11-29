@@ -11,7 +11,6 @@
 
 long tof_last_distance_mm = 0;
 volatile uint16_t tof_sample_sequence = 0U;
-volatile uint8_t tof_enabled = 1U;
 
 RANGING_SENSOR_ProfileConfig_t Profile;
 RANGING_SENSOR_Result_t Result;
@@ -141,14 +140,6 @@ static int32_t TOF_SoftRestart(void)
 uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
 {
     int32_t ret;
-
-    if (tof_enabled == 0U)
-    {
-        /* Khi tat ToF, ngat bi bo qua -> cam bien dung cho clear interrupt.
-         * Dat lai moc de bat lai thi watchdog moi khoi dong lai sau timeout. */
-        tof_last_event_ms = now_ms;
-        return 0U;
-    }
 
     if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
         return 0U;

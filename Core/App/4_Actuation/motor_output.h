@@ -3,8 +3,8 @@
 
 #include "flight_types.h"
 
-void Motor_Inverse_Model(MotorCommand_t *motor_desired,MotorCommand_t *u_esc,float Vbat);
-void ESC_Output(MotorCommand_t *u_esc);
-void ESC_Force(MotorCommand_t *u_esc);
+void MotorOutput_InverseModel(MotorCommand_t *motor_desired,MotorCommand_t *u_esc,float Vbat);
+void MotorOutput_Write(MotorCommand_t *u_esc);
+void MotorOutput_SetZero(MotorCommand_t *u_esc);
 
 #endif

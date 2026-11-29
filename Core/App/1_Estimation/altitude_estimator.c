@@ -116,7 +116,7 @@ void AltEst_Update(ControlSystem_t *sys)
         const float c = cosf(sys->estimator.phi.angle) * cosf(sys->estimator.theta.angle);
         const long d_mm = sys->sensor.distance;
 
-        if (((seq & 0x8000U) != 0U) && (tof_enabled != 0U) &&
+        if (((seq & 0x8000U) != 0U) &&
             (d_mm >= ALT_TOF_MIN_MM) && (d_mm <= ALT_TOF_MAX_MM) &&
             (c >= ALT_TOF_MIN_COS))
         {

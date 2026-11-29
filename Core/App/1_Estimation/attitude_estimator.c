@@ -65,7 +65,7 @@ static float CF_CorrectSoft(ComplementaryFilter_t *f, float acc_angle, float alp
 
     if (learn_bias && (w >= CF_BIAS_LEARN_MIN_WEIGHT))
     {
-        const float ki = Controller_GetFilterTuning()->bias_ki_gain * 0.25f * kp * kp;
+        const float ki = FilterParams_Get()->bias_ki_gain * 0.25f * kp * kp;
         f->bias -= ki * w * e * dt_meas;
         f->bias = (f->bias >  CF_BIAS_MAX_RAD_S) ?  CF_BIAS_MAX_RAD_S :
                   (f->bias < -CF_BIAS_MAX_RAD_S) ? -CF_BIAS_MAX_RAD_S : f->bias;
@@ -74,7 +74,7 @@ static float CF_CorrectSoft(ComplementaryFilter_t *f, float acc_angle, float alp
     return f->angle;
 }
 
-void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t TYPE)
+void Attitude_Update(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t TYPE)
 {
     /* ============================================================
      *                 0. ROLL & PITCH FROM GYRO
@@ -108,7 +108,7 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         float ax = state->accel_body.x;
         float ay = state->accel_body.y;
         float az = state->accel_body.z;
-        const FilterTuning_t *ft = Controller_GetFilterTuning();
+        const FilterTuning_t *ft = FilterParams_Get();
         float thrust = state->total_thrust;
         if ((ft->thrust_az_comp != 0U) && ((thrust - DRONE_MASS * GRAVITY)/DRONE_MASS > 0.0f))
         {
@@ -227,7 +227,7 @@ void Estimator_Angle(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         state->euler.z = CF_Correct(&estimator->psi, psi_mag);
     }
 }
-void Convert_BodyToWorld(DroneState_t *state)
+void Attitude_BodyToWorld(DroneState_t *state)
 {
     /* ============================================================
      *             1. ROTATION MATRIX (Body → World)

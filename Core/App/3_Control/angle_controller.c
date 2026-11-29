@@ -6,21 +6,21 @@
 #include "Lib/math_utils.h"
 #include "6_Runtime/scheduler.h"
 
-void Angle_PID_Reset(AngleController_t *actrl)
+void AngleCtrl_Reset(AngleController_t *actrl)
 {
     PID_Reset(&actrl->roll);
     PID_Reset(&actrl->pitch);
     PID_Reset(&actrl->yaw);
 }
 
-void Controller_Angle_Loop(AngleController_t *actrl,DroneState_t *state,
+void AngleCtrl_Update(AngleController_t *actrl,DroneState_t *state,
                     AngleSetpoint_t *angle_sp,RateSetpoint_t *rate_sp){
     const float dt = dt_or_nominal(state->dt_angle, 1.0f / (float)ANGLE_LOOP_HZ);
 
     float err_roll  = angle_sp->roll  - state->euler.x;
     float err_pitch = angle_sp->pitch - state->euler.y;
 
-    const float DB = Controller_GetFilterTuning()->angle_deadband_rad;
+    const float DB = FilterParams_Get()->angle_deadband_rad;
 
     /* ============================================================
      *                            ROLL

@@ -314,7 +314,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
                 offset[axis] = (float)pkt.values[1U + axis] / ACCEL_OFFSET_RX_SCALE;
             }
             const float deg2rad = (float)M_PI / 180.0f;
-            Controller_ApplyAccelCalibration(
+            Calibration_ApplyAccelOffset(
                 sys, offset,
                 (float)pkt.values[4] / ACCEL_TRIM_RX_SCALE * deg2rad,
                 (float)pkt.values[5] / ACCEL_TRIM_RX_SCALE * deg2rad,
@@ -334,7 +334,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             tuning.airborne_confirm_ms = (uint16_t)((pkt.values[4] > 0) ? pkt.values[4] : 0);
             tuning.tilt_comp_max       = (float)pkt.values[5] / 1000.0f;
             tuning.max_tilt_rad        = (float)pkt.values[6] / 100.0f * (float)M_PI / 180.0f;
-            (void)Scheduler_SetFlightTuning(&tuning);
+            (void)FlightParams_Set(&tuning);
             g_last_pid_code = 7U;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
             return true;
@@ -344,7 +344,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
         {
             /* Bat dau tu gia tri hien tai: PC cu (khong co marker) giu nguyen
              * phan uoc luong goc */
-            FilterTuning_t tuning = *Controller_GetFilterTuning();
+            FilterTuning_t tuning = *FilterParams_Get();
             if ((uint16_t)pkt.values[6] == FILTER_EXT_MARKER)
             {
                 const float deg = (float)M_PI / 180.0f;
@@ -373,7 +373,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             /* PC cu khong gui values[5] (= 0) -> mac dinh chi gyro khi bay */
             tuning.accel_in_flight =
                 ((((uint16_t)pkt.values[5]) & FILTER_FLAG_ACCEL_IN_FLIGHT) != 0U) ? 1U : 0U;
-            (void)Controller_SetFilterTuning(sys, &tuning);
+            (void)FilterParams_Set(sys, &tuning);
             g_last_pid_code = FILTER_TUNING_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
             return true;
@@ -385,7 +385,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
                                   ((uint32_t)(uint16_t)pkt.values[2] << 16);
             float kf;
             memcpy(&kf, &bits, sizeof(kf));
-            if (!Controller_SetKF(kf))
+            if (!Mixer_SetKF(kf))
             {
                 return false;   /* ngoai gioi han -> khong ack, PC se bao timeout */
             }
@@ -396,7 +396,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
 
         if (pkt.values[0] == (int16_t)RX_TORQUE_FF_MAGIC)
         {
-            if (!Controller_SetTorqueFF((float)pkt.values[1] / TORQUE_FF_RX_SCALE,
+            if (!Command_SetTorqueFF((float)pkt.values[1] / TORQUE_FF_RX_SCALE,
                                         (float)pkt.values[2] / TORQUE_FF_RX_SCALE))
             {
                 return false;   /* ngoai gioi han -> khong ack */
@@ -424,7 +424,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             rc.min_elev_deg   = (int8_t)(((pkt.values[4] >= -90) && (pkt.values[4] <= 90)) ? pkt.values[4] : 127);
             rc.min_cno_dbhz   = (uint8_t)(((pkt.values[5] >= 0) && (pkt.values[5] <= 255)) ? pkt.values[5] : 255);
 
-            if ((want_rx != 0U) && (Scheduler_GetMode() != SYSTEM_MODE_SAFETY))
+            if ((want_rx != 0U) && (FlightMode_Get() != SYSTEM_MODE_SAFETY))
             {
                 g_last_pid_code = GPS_CONFIG_REJECT_ACK_CODE;   /* dang ARM: khong doi gi */
                 g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
@@ -450,7 +450,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
 
         if (pkt.values[0] == (int16_t)RX_MOTOR_MAP_MAGIC)
         {
-            const SystemMode_t m = Scheduler_GetMode();
+            const SystemMode_t m = FlightMode_Get();
             uint8_t map[MOTOR_IDX_COUNT];
             for (uint8_t i = 0U; i < MOTOR_IDX_COUNT; i++)
             {
@@ -477,7 +477,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             }
             else
             {
-                ok = (uint8_t)((Scheduler_GetMode() == SYSTEM_MODE_TEST) &&
+                ok = (uint8_t)((FlightMode_Get() == SYSTEM_MODE_TEST) &&
                                (pkt.values[2] >= 0) && (pkt.values[2] < (int16_t)MOTOR_IDX_COUNT) &&
                                (PWM_MotorTest_Start((MotorTestTarget_t)pkt.values[1],
                                                     (uint8_t)pkt.values[2], duty,
@@ -669,15 +669,15 @@ static uint32_t clamp_u32(uint32_t v, uint32_t hi)
 static uint16_t build_status_flags(const ControlSystem_t *sys)
 {
     return (uint16_t)((AccelOffset_IsValid() ? TELEM_STATUS_ACCEL_OFFSET_VALID : 0U) |
-                      (Scheduler_IsOnGround() ? TELEM_STATUS_ON_GROUND : 0U) |
-                      (Scheduler_FlightTuningReceived() ? TELEM_STATUS_FLIGHT_TUNING_SET : 0U) |
-                      (Controller_FilterTuningReceived() ? TELEM_STATUS_FILTER_TUNING_SET : 0U) |
-                      (Controller_KFReceived() ? TELEM_STATUS_KF_SET : 0U) |
-                      (Controller_GetFilterTuning()->accel_in_flight
+                      (GroundDetector_IsOnGround() ? TELEM_STATUS_ON_GROUND : 0U) |
+                      (FlightParams_Received() ? TELEM_STATUS_FLIGHT_TUNING_SET : 0U) |
+                      (FilterParams_Received() ? TELEM_STATUS_FILTER_TUNING_SET : 0U) |
+                      (Mixer_KFReceived() ? TELEM_STATUS_KF_SET : 0U) |
+                      (FilterParams_Get()->accel_in_flight
                            ? TELEM_STATUS_ACCEL_IN_FLIGHT : 0U) |
                       ((sys && (sys->reset_calib.angle_active || sys->reset_calib.rate_active))
                            ? TELEM_STATUS_CALIBRATING : 0U) |
-                      (Scheduler_IsVbatLow() ? TELEM_STATUS_VBAT_LOW : 0U) |
+                      (BatteryMonitor_IsLow() ? TELEM_STATUS_VBAT_LOW : 0U) |
                       Scheduler_ResetStatusBits());
 }
 
@@ -688,7 +688,7 @@ static void build_state(Packet1_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->status_flags = build_status_flags(sys);
     p->ack_code = (uint8_t)(g_last_pid_code & 0x0Fu);
     p->ack_seq16 = g_last_pid_seq16;
-    p->mode = (uint8_t)Scheduler_GetMode();
+    p->mode = (uint8_t)FlightMode_Get();
     p->drone_tick_ms = (uint16_t)(HAL_GetTick() & 0xFFFFU);
     p->imu_gap_count = Scheduler_GetImuGapCount();
     if (sys == NULL)
@@ -945,7 +945,7 @@ static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
         p->euler_offset_y = f32_to_i16(sys->state.euler_offset.y * rad2deg, TELEM_SCALE);
     }
     {
-        const float kf_raw = Controller_GetKF() * TELEM_KF_SCALE + 0.5f;
+        const float kf_raw = Mixer_GetKF() * TELEM_KF_SCALE + 0.5f;
         p->kf = (uint16_t)((kf_raw > 65535.0f) ? 65535.0f : ((kf_raw < 0.0f) ? 0.0f : kf_raw));
     }
     PWM_GetMotorMap(p->motor_map);
@@ -955,7 +955,7 @@ static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
     /* Chan doan: so lieu tu goi Packet5 truoc (cua so ~8 frame) */
     {
         SchedulerDiag_t dg;
-        Scheduler_DiagSnapshot(&dg);
+        Diag_Snapshot(&dg);
         p->imu_overflow = u32_to_u16_sat(imu_queue_stats.overflow);
         p->imu_dropped = u32_to_u16_sat(imu_queue_stats.dropped);
         p->imu_max_depth = (uint8_t)((imu_queue_stats.max_depth > 255U) ? 255U

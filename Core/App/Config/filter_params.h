@@ -11,7 +11,7 @@ typedef struct {
     uint8_t accel_in_flight;
 
     /* ============================================================
-     * Uoc luong goc (Estimator_Angle), chinh online cung goi 'LF'
+     * Uoc luong goc (Attitude_Update), chinh online cung goi 'LF'
      * ============================================================ */
     float norm_sigma_m_s2;
     float rate_sigma_rad_s;
@@ -57,8 +57,8 @@ typedef struct {
 #define FILTER_CF_ALPHA_GROUND_DEFAULT  0.9975f
 #define FILTER_CF_ALPHA_FLIGHT_DEFAULT  0.99975f
 
-uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *tuning);
-const FilterTuning_t *Controller_GetFilterTuning(void);
-uint8_t Controller_FilterTuningReceived(void);
+uint8_t FilterParams_Set(ControlSystem_t *sys, const FilterTuning_t *tuning);
+const FilterTuning_t *FilterParams_Get(void);
+uint8_t FilterParams_Received(void);
 
 #endif

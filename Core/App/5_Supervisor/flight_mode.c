@@ -42,7 +42,7 @@ static const ModeConfig_t *cfg = &mode_table[SYSTEM_MODE_SAFETY];
 static uint8_t safety_rearm_required = 1U;
 static uint8_t safety_rearm_allowed = 1U;
 
-SystemMode_t Scheduler_GetMode(void)
+SystemMode_t FlightMode_Get(void)
 {
     return mode;
 }
@@ -56,10 +56,10 @@ uint8_t FlightMode_PidEnabled(const ControlSystem_t *sys)
 {
     return (uint8_t)((mode != SYSTEM_MODE_TEST) &&
                      (cfg->enable_rate != 0U) &&
-                     (sys->signals.thrust_sp >= Scheduler_GetFlightTuning()->pid_enable_ratio * FlightParams_HoverThrust(sys)));
+                     (sys->signals.thrust_sp >= FlightParams_Get()->pid_enable_ratio * FlightParams_HoverThrust(sys)));
 }
 
-void Scheduler_ForceSafetyMode(uint8_t allow_rearm)
+void FlightMode_ForceSafety(uint8_t allow_rearm)
 {
     PWM_MotorTest_Stop();
     mode = SYSTEM_MODE_SAFETY;
@@ -79,7 +79,7 @@ void FlightMode_HandleRequest(ControlSystem_t *sys, SystemMode_t requested_mode)
         ((requested_mode == SYSTEM_MODE_IDLE) || (requested_mode == SYSTEM_MODE_FLIGHT)) &&
         (mode != SYSTEM_MODE_IDLE) && (mode != SYSTEM_MODE_FLIGHT))
         requested_mode = SYSTEM_MODE_SAFETY;
-    if ((Scheduler_IsVbatLow() != 0U) && (mode == SYSTEM_MODE_SAFETY))
+    if ((BatteryMonitor_IsLow() != 0U) && (mode == SYSTEM_MODE_SAFETY))
         requested_mode = SYSTEM_MODE_SAFETY;
 
     SystemMode_t previous_mode = mode;
@@ -97,9 +97,9 @@ void FlightMode_HandleRequest(ControlSystem_t *sys, SystemMode_t requested_mode)
 
     if (mode != previous_mode)
     {
-        Rate_PID_Reset(&sys->rate_ctrl);
-        Angle_PID_Reset(&sys->angle_ctrl);
-        Torque_PID_Reset(&sys->signals.torque_pid);
+        RateCtrl_Reset(&sys->rate_ctrl);
+        AngleCtrl_Reset(&sys->angle_ctrl);
+        RateCtrl_ResetTorque(&sys->signals.torque_pid);
         sys->signals.rate_sp.p = 0.0f;
         sys->signals.rate_sp.q = 0.0f;
         sys->signals.rate_sp.r = 0.0f;

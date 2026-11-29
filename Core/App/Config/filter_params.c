@@ -36,7 +36,7 @@ static FilterTuning_t g_filter_tuning = {
 };
 static uint8_t g_filter_tuning_received = 0U;
 
-static void Controller_ApplyFilterCoefficients(ControlSystem_t *sys)
+static void filter_apply_coefficients(ControlSystem_t *sys)
 {
     const float gyro_dt  = 1.0f / (float)GYRO_UPDATE_HZ;
     const float accel_dt = 1.0f / (float)ACCEL_UPDATE_HZ;
@@ -54,7 +54,7 @@ static void Controller_ApplyFilterCoefficients(ControlSystem_t *sys)
     sys->estimator.psi.alpha   = g_filter_tuning.cf_alpha_ground;
 }
 
-uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *tuning)
+uint8_t FilterParams_Set(ControlSystem_t *sys, const FilterTuning_t *tuning)
 {
     if ((sys == NULL) || (tuning == NULL))
         return 0U;
@@ -80,7 +80,7 @@ uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *t
 
     g_filter_tuning = t;
     g_filter_tuning_received = 1U;
-    Controller_ApplyFilterCoefficients(sys);
+    filter_apply_coefficients(sys);
     if (t.bias_enable == 0U)
     {
         sys->estimator.phi.bias = 0.0f;
@@ -89,12 +89,12 @@ uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *t
     return 1U;
 }
 
-const FilterTuning_t *Controller_GetFilterTuning(void)
+const FilterTuning_t *FilterParams_Get(void)
 {
     return &g_filter_tuning;
 }
 
-uint8_t Controller_FilterTuningReceived(void)
+uint8_t FilterParams_Received(void)
 {
     return g_filter_tuning_received;
 }

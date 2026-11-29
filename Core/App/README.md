@@ -41,7 +41,7 @@ Guidance – Navigation – Control). Thư mục đánh số 1→6 theo thứ t�
 Ở thư mục gốc:
 
 - `flight_types.h`: kiểu dữ liệu "bus tín hiệu" giữa các khâu (`DroneSensor_t`, `DroneState_t`, setpoint, `Torque_t`, `MotorCommand_t`, `ControlSignals_t`).
-- `flight_system.h/.c`: struct tổng `ControlSystem_t` và `Controller_Init`. Include `flight_system.h` là có toàn bộ API của App.
+- `flight_system.h/.c`: struct tổng `ControlSystem_t` và `FlightSystem_Init`. Include `flight_system.h` là có toàn bộ API của App.
 
 ## Tần số các vòng (xem `6_Runtime/scheduler.h`)
 
@@ -63,5 +63,5 @@ Tất cả chạy theo **mỗi mẫu gyro** trong `task_table.c → gyro_process
 
 - `Lib` không include module nào của App.
 - Mỗi module chỉ dùng kiểu trong `flight_types.h` và header của module nó cần. Riêng file `.c` cần `ControlSystem_t` đầy đủ thì include `flight_system.h`.
-- Tham số chỉnh từ PC chỉ đọc qua accessor (`Controller_GetFilterTuning()`, `Scheduler_GetFlightTuning()`) và chỉ ghi qua hàm `Set*` có kẹp giới hạn.
+- Tham số chỉnh từ PC chỉ đọc qua accessor (`FilterParams_Get()`, `FlightParams_Get()`) và chỉ ghi qua hàm `Set*` có kẹp giới hạn.
 - Đầu mỗi file `.c` có khối mô tả **Vai trò / Tần số / Vào / Ra / Gọi bởi**.

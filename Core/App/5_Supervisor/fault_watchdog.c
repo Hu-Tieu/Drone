@@ -18,13 +18,13 @@ volatile uint32_t g_imu_stall_cut_count = 0U;
 
 static void imu_stall_cut_motors(ControlSystem_t *sys)
 {
-    Scheduler_ForceSafetyMode(1U);
-    ESC_Force(&sys->signals.u_esc);
-    ESC_Output(&sys->signals.u_esc);
+    FlightMode_ForceSafety(1U);
+    MotorOutput_SetZero(&sys->signals.u_esc);
+    MotorOutput_Write(&sys->signals.u_esc);
     sys->signals.thrust_sp = 0.0f;
 }
 
-void Scheduler_ImuWatchdog(SchedulerContext_t *ctx)
+void FaultWatchdog_Update(SchedulerContext_t *ctx)
 {
     static uint8_t stalled = 0U;
     static uint8_t motors_cut = 0U;
@@ -67,8 +67,8 @@ void Scheduler_ImuWatchdog(SchedulerContext_t *ctx)
 
     if (motors_cut != 0U)
     {
-        ESC_Force(&sys->signals.u_esc);
-        ESC_Output(&sys->signals.u_esc);
+        MotorOutput_SetZero(&sys->signals.u_esc);
+        MotorOutput_Write(&sys->signals.u_esc);
         if ((now - last_telem_ms) >= IMU_STALL_TELEM_MS)
         {
             last_telem_ms = now;

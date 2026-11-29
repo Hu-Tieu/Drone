@@ -22,8 +22,8 @@ typedef struct {
     PID_t r;
 } RateController_t;
 
-void Rate_PID_Reset(RateController_t *rctrl);
-void Torque_PID_Reset(Torque_t *torque_pid);
-void Controller_Rate_Loop(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp);
+void RateCtrl_Reset(RateController_t *rctrl);
+void RateCtrl_ResetTorque(Torque_t *torque_pid);
+void RateCtrl_Update(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp);
 
 #endif

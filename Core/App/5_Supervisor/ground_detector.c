@@ -7,7 +7,7 @@
 static uint8_t on_ground = 1U;
 static uint16_t airborne_ticks = 0U;
 
-uint8_t Scheduler_IsOnGround(void)
+uint8_t GroundDetector_IsOnGround(void)
 {
     return on_ground;
 }
@@ -15,9 +15,9 @@ uint8_t Scheduler_IsOnGround(void)
 void GroundDetector_Update(const ControlSystem_t *sys, uint8_t pid_active)
 {
     const uint16_t confirm_ticks =
-        (uint16_t)(((uint32_t)Scheduler_GetFlightTuning()->airborne_confirm_ms * GYRO_UPDATE_HZ) / 1000U);
-    const float ground_ratio = (on_ground != 0U) ? Scheduler_GetFlightTuning()->landed_ratio
-                                                 : Scheduler_GetFlightTuning()->ground_return_ratio;
+        (uint16_t)(((uint32_t)FlightParams_Get()->airborne_confirm_ms * GYRO_UPDATE_HZ) / 1000U);
+    const float ground_ratio = (on_ground != 0U) ? FlightParams_Get()->landed_ratio
+                                                 : FlightParams_Get()->ground_return_ratio;
 
     if ((pid_active == 0U) ||
         (sys->signals.thrust_sp < ground_ratio * FlightParams_HoverThrust(sys)))

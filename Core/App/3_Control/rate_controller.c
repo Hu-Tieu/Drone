@@ -5,7 +5,7 @@
 #include "Lib/math_utils.h"
 #include "6_Runtime/scheduler.h"
 
-void Rate_PID_Reset(RateController_t *rctrl)
+void RateCtrl_Reset(RateController_t *rctrl)
 {
     PID_Reset(&rctrl->p);
     PID_Reset(&rctrl->q);
@@ -15,14 +15,14 @@ void Rate_PID_Reset(RateController_t *rctrl)
 /* ============================================================
  *                TORQUE RESET (Output Reset)
  * ============================================================ */
-void Torque_PID_Reset(Torque_t *torque_pid)
+void RateCtrl_ResetTorque(Torque_t *torque_pid)
 {
     torque_pid->tau_x = 0.0f;
     torque_pid->tau_y = 0.0f;
     torque_pid->tau_z = 0.0f;
 }
 
-void Controller_Rate_Loop(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp) {
+void RateCtrl_Update(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp) {
     const float dt = dt_or_nominal(state->dt_rate, 1.0f / (float)RATE_LOOP_HZ);
 
     torque_pid->tau_x = PID_Update(&rctrl->p, rate_sp->p, state->omega_body.x, dt, 0U);
