@@ -21,7 +21,7 @@ typedef struct {
     uint8_t enable_motor_output;
 } ModeConfig_t;
 
-/* mode_table defined in controller_scheduler_tasks.c */
+/* mode_table dinh nghia trong 5_Supervisor/flight_mode.c */
 extern const ModeConfig_t mode_table[];
 
 #endif // SYSTEM_MODE_H

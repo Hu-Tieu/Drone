@@ -30,9 +30,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "string.h"
-#include "controller_scheduler.h"
-#include "controller_scheduler_tasks.h"
-#include "controller_main.h"
+#include "6_Runtime/scheduler.h"
+#include "flight_system.h"
 #include "IMU/imu.h"
 #include "IMU/accel_offset.h"
 #include "PWM/PWM.h"

@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Avoid circular include with controller_scheduler_tasks.h by forward-declaring SystemMode_t. */
+/* Avoid circular include with flight_system.h by forward-declaring SystemMode_t. */
 typedef enum SystemMode_t SystemMode_t;
 
 #define IBUS_FRAME_SIZE   32

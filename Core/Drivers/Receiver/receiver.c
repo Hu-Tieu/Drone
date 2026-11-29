@@ -1,6 +1,6 @@
 #include "receiver.h"
-#include "controller_scheduler.h"
-#include "controller_scheduler_tasks.h"
+#include "6_Runtime/scheduler.h"
+#include "flight_system.h"
 #include "usart.h"
 
 /* Global receiver instance used by scheduler/tasks. */

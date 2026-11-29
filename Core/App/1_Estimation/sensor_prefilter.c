@@ -1,0 +1,151 @@
+/* =====================================================================
+ * sensor_prefilter.c - bu nhiet + loc thong thap cam bien
+ *   Tan so  : gyro 800 Hz, accel 200 Hz, baro 50 Hz, mag 25 Hz
+ *   Vao     : sys->sensor (mau IMU / baro tho tu Drivers)
+ *   Ra      : state.omega_body, accel_body, mag, baro_altitude
+ *   Goi boi : 6_Runtime/task_table.c -> gyro_process_sample
+ * ===================================================================== */
+#include "1_Estimation/sensor_prefilter.h"
+#include "flight_system.h"
+
+/* ---------------- Bu nhiet IMU ---------------- */
+static float    g_tcomp_T = 0.0f;      /* nhiet do chip da loc [degC] */
+static uint16_t g_tcomp_seq = 0U;      /* temp_seq lan cuoi da dung */
+static uint8_t  g_tcomp_valid = 0U;
+
+void Controller_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode)
+{
+    IMU_Data_t *imu;
+    float dT;
+
+    if (sys == NULL)
+        return;
+    imu = &sys->sensor.imu;
+
+    /* Cap nhat nhiet do khi imu.c doc duoc gia tri moi (~1.4 Hz) */
+    if (imu->temp_seq != g_tcomp_seq)
+    {
+        const float T = imu->temp_c;
+        g_tcomp_seq = imu->temp_seq;
+        if ((T > TEMP_COMP_T_MIN_C) && (T < TEMP_COMP_T_MAX_C))
+        {
+            if (g_tcomp_valid == 0U)
+            {
+                g_tcomp_T = T;
+                g_tcomp_valid = 1U;
+            }
+            else
+            {
+                g_tcomp_T += TEMP_COMP_T_LPF_K * (T - g_tcomp_T);
+            }
+        }
+    }
+
+    if ((Controller_GetFilterTuning()->temp_comp == 0U) || (g_tcomp_valid == 0U))
+        return;
+
+    dT = g_tcomp_T - TEMP_COMP_T0_C;
+    imu->gx -= TEMP_COMP_GX_RAD_S_PER_C * dT;
+    imu->gy -= TEMP_COMP_GY_RAD_S_PER_C * dT;
+    imu->gz -= TEMP_COMP_GZ_RAD_S_PER_C * dT;
+    /* Accel chi doi o mau co accel moi (IMU_PopSample giu gia tri cu o mau
+     * chi-gyro) -> bu moi mau se tru chong nhieu lan */
+    if (imu_mode >= 1U)
+    {
+        imu->ax -= TEMP_COMP_AX_M_S2_PER_C * dT;
+        imu->ay -= TEMP_COMP_AY_M_S2_PER_C * dT;
+        imu->az -= TEMP_COMP_AZ_M_S2_PER_C * dT;
+    }
+}
+
+float Controller_GetTempCompT(void)
+{
+    return (g_tcomp_valid != 0U) ? g_tcomp_T : NAN;
+}
+
+uint8_t Controller_TempCompReady(void)
+{
+    return g_tcomp_valid;
+}
+
+void Gyro_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator,GyroLPF_t *gyro_lpf)
+{
+    /* =====================================================
+     * 1. RAW GYRO
+     * ===================================================== */
+    
+    float gx_raw = sensor->imu.gx;
+    float gy_raw = sensor->imu.gy;
+    float gz_raw = sensor->imu.gz;
+
+    /* =====================================================
+     * 2. LOW-PASS FILTER
+     * ===================================================== */
+    float gx_f = LPF_SecondOrder_Update(&gyro_lpf->p, gx_raw);
+    float gy_f = LPF_SecondOrder_Update(&gyro_lpf->q, gy_raw);
+    float gz_f = LPF_SecondOrder_Update(&gyro_lpf->r, gz_raw);
+
+    state->omega_body.x = gx_f - state->rate_offset.x;
+    state->omega_body.y = gy_f - state->rate_offset.y;
+    state->omega_body.z = gz_f - state->rate_offset.z;
+}
+
+void Accel_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, AccelLPF_t *accel_lpf)
+{
+    /* =====================================================
+     * 1. RAW ACCEL
+     * ===================================================== */
+    
+     float ax = sensor->imu.ax;
+     float ay = sensor->imu.ay;
+     float az = sensor->imu.az;
+    /* =====================================================
+     * 2. LOW-PASS FILTER
+     * ===================================================== */
+    ax = LPF_FirstOrder_Update(&accel_lpf->ax, ax);
+    ay = LPF_FirstOrder_Update(&accel_lpf->ay, ay);
+    az = LPF_FirstOrder_Update(&accel_lpf->az, az);
+
+    state->accel_body.x = ax - state->accel_offset.x;
+    state->accel_body.y = ay - state->accel_offset.y;
+    state->accel_body.z = az - state->accel_offset.z;
+
+    /* propagate calibrated gravity estimate from sensor into state */
+    state->gravity_est = (sensor->imu.g_est > 0.1f) ? sensor->imu.g_est : GRAVITY;
+
+}
+
+void Mag_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, MagLPF_t *mag_lpf)
+{
+    /* =====================================================
+     * 1. RAW MAG
+     * ===================================================== */
+
+    float mx = sensor->imu.mx;
+    float my = sensor->imu.my;
+    float mz = sensor->imu.mz;
+
+    /* =====================================================
+     * 2. LOW-PASS FILTER
+     * ===================================================== */
+    mx = LPF_FirstOrder_Update(&mag_lpf->mx, mx);
+    my = LPF_FirstOrder_Update(&mag_lpf->my, my);
+    mz = LPF_FirstOrder_Update(&mag_lpf->mz, mz);
+
+    state->mag.x = mx;
+    state->mag.y = my;
+    state->mag.z = mz;
+}
+void Barometer_LPF(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, FirstOrderLPF_t *baro_lpf)
+{
+    static uint16_t s_last_seq = 0U;
+    /* Chi cap nhat LPF khi co mau baro moi (seq doi); lan doc gap mau cu thi giu nguyen */
+    if (sensor->baro.seq == s_last_seq)
+    {
+        return;
+    }
+    s_last_seq = sensor->baro.seq;
+    float alt_raw = sensor->baro.pressure;
+    float alt_f = LPF_FirstOrder_Update(baro_lpf, alt_raw);
+    state->baro_altitude = alt_f;
+}

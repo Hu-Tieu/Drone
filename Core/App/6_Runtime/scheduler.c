@@ -1,4 +1,4 @@
-#include "controller_scheduler.h"
+#include "6_Runtime/scheduler.h"
 #include "main.h"
 #include "TOF/tof.h"
 
@@ -77,10 +77,8 @@ static void Scheduler_SetFlagWithTimestamp(system_flag_t flag)
     __set_PRIMASK(primask);
 }
 
-/* Task handlers and Scheduler_RunTasks are implemented in
- * Core/App/controller_scheduler_tasks.c to avoid duplicate symbols.
- */
-#include "controller_scheduler_tasks.h"
+/* Task handlers va Scheduler_RunTasks nam trong 6_Runtime/task_table.c */
+#include "6_Runtime/task_table.h"
 
 void Scheduler_SetFlagFromISR(system_flag_t flag)
 {

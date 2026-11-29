@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "stm32f4xx_hal.h"
-#include "controller_main.h"
+#include "flight_system.h"
 
 
 #define PID_RX_SCALE 100.0f
@@ -489,7 +489,7 @@ typedef struct __attribute__((packed))
     uint16_t sequence;
 
     uint8_t  flags;         /* TELEM_NAV_* */
-    uint8_t  fail_reasons;  /* GPS_NAV_FAIL_* (gps_nav.h) */
+    uint8_t  fail_reasons;  /* GPS_NAV_FAIL_* (1_Estimation/gps_navigation.h) */
 
     int32_t  pos_n_cm;      /* vi tri so voi home (GPS tho) */
     int32_t  pos_e_cm;

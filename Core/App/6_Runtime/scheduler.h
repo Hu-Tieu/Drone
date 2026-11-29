@@ -1,6 +1,8 @@
 #ifndef CONTROLLER_SCHEDULER_H
 #define CONTROLLER_SCHEDULER_H
 
+/* Nhip he thong: tick TIM6, tan so cac vong, co (flag) bao tac vu san sang. */
+
 #include "stdint.h"
 
 /* ============================================================
@@ -24,25 +26,7 @@
 #define LOWER_LOOP_HZ            10U
 #define TOF_POLL_HZ              20U
 
-/* ---------------- Cat canh / ground state / tilt ----------------
- * Gia tri MAC DINH luc khoi dong. Chinh online tu PC (realtime_data.py, goi
- * RX_RESET_SENSORS_ID + RX_FLIGHT_TUNING_MAGIC) -> FlightTuning_t. */
-/* Bat PID khi thrust_sp >= ratio * m * g. Thap hon de vong goc giu drone
- * thang ngay tu luc motor moi quay (truoc la 0.5). */
-#define PID_ENABLE_THRUST_RATIO     0.3f
-/* Duoi nguong nay coi nhu drone con cham dat -> khoa thanh phan I
- * (chan ti dat chan chuyen dong -> I tich luy sai, nhac len bi giat). */
-#define LANDED_THRUST_RATIO         0.85f
-/* Phai vuot LANDED_THRUST_RATIO lien tuc bay lau moi coi la da cat canh */
-#define AIRBORNE_CONFIRM_MS         300U
-/* Da bay: chi coi la cham dat lai khi thrust < nguong nay (tre/hysteresis),
- * de ha do cao (thrust < hover) khong xoa I giua khong trung */
-#define GROUND_RETURN_THRUST_RATIO  0.5f
-/* Bu luc day khi nghieng: T = thrust_sp / (cos(roll) cos(pitch)), toi da
- * TILT_COMP_MAX lan (1/cos(35 deg) ~ 1.22) de khong vot khi drone lat */
-#define TILT_COMP_MAX               1.22f
-/* Goc nghieng toi da khi gat het can roll/pitch (truoc la 45 deg) */
-#define MAX_TILT_ANGLE_DEG          25.0f
+/* Tham so cat canh / bu nghieng: xem Config/flight_params.h */
 /* ============================================================
  *                  AUTO DIVIDER CALCULATION
  * ============================================================ */
