@@ -71,6 +71,7 @@ static VL53LX_Error vl53lx_read_histogram_dma_two_phase(
 
 	/* Phase 1: trigger DMA transfer and return immediately. */
 	if (vl53lx_hist_dma_active == 0U) {
+		VL53LX_I2cWaitIdle();
 		vl53lx_hist_dma_done = 0U;
 		vl53lx_hist_dma_error = 0U;
 		vl53lx_hist_dma_active = 1U;
@@ -105,13 +106,47 @@ static VL53LX_Error vl53lx_read_histogram_dma_two_phase(
 	}
 
 	if ((HAL_GetTick() - vl53lx_hist_dma_start_tick) > VL53LX_HIST_DMA_TIMEOUT_MS) {
-		vl53lx_hist_dma_active = 0U;
-		vl53lx_hist_dma_done = 0U;
-		vl53lx_hist_dma_error = 0U;
-		return VL53LX_ERROR_TIME_OUT;
+		/* DMA treo: huy han va bao loi that (khong phai TIME_OUT = "dang cho"),
+		 * neu khong FMPI2C se ket o BUSY_RX mai mai. */
+		VL53LX_HistDmaAbort();
+		return VL53LX_ERROR_CONTROL_INTERFACE;
 	}
 
 	return VL53LX_ERROR_TIME_OUT;
+}
+
+void VL53LX_HistDmaAbort(void)
+{
+	/* Tat ngat FMPI2C truoc de callback khong chen vao giua luc reset. */
+	__HAL_FMPI2C_DISABLE_IT(&hfmpi2c1, FMPI2C_IT_ERRI | FMPI2C_IT_TCI |
+		FMPI2C_IT_STOPI | FMPI2C_IT_NACKI | FMPI2C_IT_ADDRI |
+		FMPI2C_IT_RXI | FMPI2C_IT_TXI);
+	CLEAR_BIT(hfmpi2c1.Instance->CR1, FMPI2C_CR1_RXDMAEN | FMPI2C_CR1_TXDMAEN);
+
+	if (hfmpi2c1.hdmarx != NULL)
+		(void)HAL_DMA_Abort(hfmpi2c1.hdmarx);
+	if (hfmpi2c1.hdmatx != NULL)
+		(void)HAL_DMA_Abort(hfmpi2c1.hdmatx);
+	VL53LX_TxDmaClear();
+
+	/* Software reset (RM0390: PE=0 >= 3 APB clock), giai phong bus va xoa
+	 * trang thai truyen; cac thanh ghi cau hinh (TIMINGR...) duoc giu. */
+	__HAL_FMPI2C_DISABLE(&hfmpi2c1);
+	(void)hfmpi2c1.Instance->CR1;
+	(void)hfmpi2c1.Instance->CR1;
+	(void)hfmpi2c1.Instance->CR1;
+	__HAL_FMPI2C_ENABLE(&hfmpi2c1);
+
+	hfmpi2c1.ErrorCode = HAL_FMPI2C_ERROR_NONE;
+	hfmpi2c1.PreviousState = 0U;
+	hfmpi2c1.XferISR = NULL;
+	hfmpi2c1.Mode = HAL_FMPI2C_MODE_NONE;
+	hfmpi2c1.State = HAL_FMPI2C_STATE_READY;
+	__HAL_UNLOCK(&hfmpi2c1);
+
+	vl53lx_hist_dma_active = 0U;
+	vl53lx_hist_dma_done = 0U;
+	vl53lx_hist_dma_error = 0U;
 }
 
 void HAL_FMPI2C_MemRxCpltCallback(FMPI2C_HandleTypeDef *hfmpi2c)
@@ -127,6 +162,10 @@ void HAL_FMPI2C_MemRxCpltCallback(FMPI2C_HandleTypeDef *hfmpi2c)
 
 void HAL_FMPI2C_ErrorCallback(FMPI2C_HandleTypeDef *hfmpi2c)
 {
+	if ((hfmpi2c == &hfmpi2c1) && (VL53LX_TxDmaActive() != 0U)) {
+		VL53LX_TxDmaOnError();
+		return;
+	}
 	if ((hfmpi2c == &hfmpi2c1) && (vl53lx_hist_dma_active != 0U)) {
 		vl53lx_hist_dma_error = 1U;
 		if (tof_enabled)
@@ -1980,8 +2019,11 @@ VL53LX_Error VL53LX_init_and_start_range(
 
 
 	if (status == VL53LX_ERROR_NONE) {
+		/* DMA: ~70 byte, ~0.85 ms tren bus - khong chan CPU. Byte start
+		 * (system__mode_start) nam cuoi khoi -> cam bien chi bat dau do khi
+		 * ghi xong; moi lenh I2C sau tu cho (VL53LX_I2cWaitIdle). */
 		status =
-			VL53LX_WriteMulti(
+			VL53LX_WriteMulti_DMA(
 				Dev,
 				i2c_index,
 				buffer,

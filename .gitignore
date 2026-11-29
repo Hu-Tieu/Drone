@@ -21,3 +21,7 @@
 # mở Drivers từng cấp
 !Drivers/
 !Drivers/**
+
+# cau hinh CubeMX (DMA, clock, pin) va build (-O2 cho vl53l3cx) - can de sinh lai code khong mat thay doi
+!Drone_Project.ioc
+!.cproject

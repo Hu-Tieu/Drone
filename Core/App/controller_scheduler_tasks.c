@@ -676,6 +676,8 @@ static void handle_tof(SchedulerContext_t *ctx) {
         const uint32_t dc = DWT->CYCCNT - c0;
         if (dc > diag_tof_max_cyc)
             diag_tof_max_cyc = dc;
+        if (sample_valid == TOF_PENDING)
+            return;   /* pha 1 DMA: cho callback goi lai, chua co mau moi */
         uint16_t epoch = (uint16_t)(tof_sample_sequence & 0x4000U);
         uint16_t sample_count = (uint16_t)((tof_sample_sequence + 1U) & 0x3FFFU);
         tof_sample_sequence = (uint16_t)(epoch | sample_count |
@@ -689,6 +691,9 @@ static void handle_lower(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     /* 10 Hz: iBUS mat frame > 100 ms -> khoi dong lai UART5 + DMA */
     (void)Receiver_CheckLink(&g_receiver);
+    /* 10 Hz: ToF treo (DMA histogram khong xong / mat ngat) -> khoi dong lai.
+     * Reset day du (blocking) chi khi SAFETY (dang khong bay). */
+    (void)TOF_Watchdog(HAL_GetTick(), (uint8_t)(mode == SYSTEM_MODE_SAFETY));
     /* 10 Hz: du phong timeout test motor neu vong gyro ngung chay (IMU loi) */
     if ((PWM_MotorTest_IsActive() != 0U) &&
         ((mode != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))

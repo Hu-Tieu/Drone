@@ -1049,6 +1049,14 @@ VL53LX_Error VL53LX_GetMultiRangingData(VL53LX_DEV Dev,
 				VL53LX_DEVICERESULTSLEVEL_FULL,
 				presults);
 
+	/* Giu lai loi (dac biet TIME_OUT cua pha 1 DMA histogram): khong ghi de
+	 * bang SetMeasurementData, neu khong caller se doc ket qua khung cu va
+	 * goi ClearInterrupt trong luc DMA van dang chay. */
+	if (Status != VL53LX_ERROR_NONE) {
+		LOG_FUNCTION_END(Status);
+		return Status;
+	}
+
 	Status = SetMeasurementData(Dev,
 					presults,
 					pMultiRangingData);

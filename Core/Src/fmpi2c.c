@@ -26,6 +26,7 @@
 
 FMPI2C_HandleTypeDef hfmpi2c1;
 DMA_HandleTypeDef hdma_fmpi2c1_rx;
+DMA_HandleTypeDef hdma_fmpi2c1_tx;
 
 /* FMPI2C1 init function */
 void MX_FMPI2C1_Init(void)
@@ -123,6 +124,24 @@ void HAL_FMPI2C_MspInit(FMPI2C_HandleTypeDef* fmpi2cHandle)
 
     __HAL_LINKDMA(fmpi2cHandle,hdmarx,hdma_fmpi2c1_rx);
 
+    /* FMPI2C1_TX Init */
+    hdma_fmpi2c1_tx.Instance = DMA1_Stream5;
+    hdma_fmpi2c1_tx.Init.Channel = DMA_CHANNEL_2;
+    hdma_fmpi2c1_tx.Init.Direction = DMA_MEMORY_TO_PERIPH;
+    hdma_fmpi2c1_tx.Init.PeriphInc = DMA_PINC_DISABLE;
+    hdma_fmpi2c1_tx.Init.MemInc = DMA_MINC_ENABLE;
+    hdma_fmpi2c1_tx.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
+    hdma_fmpi2c1_tx.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
+    hdma_fmpi2c1_tx.Init.Mode = DMA_NORMAL;
+    hdma_fmpi2c1_tx.Init.Priority = DMA_PRIORITY_LOW;
+    hdma_fmpi2c1_tx.Init.FIFOMode = DMA_FIFOMODE_DISABLE;
+    if (HAL_DMA_Init(&hdma_fmpi2c1_tx) != HAL_OK)
+    {
+      Error_Handler();
+    }
+
+    __HAL_LINKDMA(fmpi2cHandle,hdmatx,hdma_fmpi2c1_tx);
+
     /* FMPI2C1 interrupt Init */
     HAL_NVIC_SetPriority(FMPI2C1_EV_IRQn, 0, 0);
     HAL_NVIC_EnableIRQ(FMPI2C1_EV_IRQn);
@@ -153,6 +172,7 @@ void HAL_FMPI2C_MspDeInit(FMPI2C_HandleTypeDef* fmpi2cHandle)
 
     /* FMPI2C1 DMA DeInit */
     HAL_DMA_DeInit(fmpi2cHandle->hdmarx);
+    HAL_DMA_DeInit(fmpi2cHandle->hdmatx);
 
     /* FMPI2C1 interrupt Deinit */
     HAL_NVIC_DisableIRQ(FMPI2C1_EV_IRQn);

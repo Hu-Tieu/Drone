@@ -105,6 +105,19 @@ VL53LX_Error VL53LX_ReadMulti_DMA(
 		uint8_t      *pdata,
 		uint32_t      count);
 
+/* Ghi khong chan CPU (DMA). Tra ve ngay; lenh I2C ke tiep tu cho xong. */
+VL53LX_Error VL53LX_WriteMulti_DMA(
+		VL53LX_DEV    Dev,
+		uint16_t      index,
+		uint8_t      *pdata,
+		uint32_t      count);
+
+/* Cho ghi DMA dang chay xong (toi da 5 ms, qua thi huy + reset FMPI2C). */
+void VL53LX_I2cWaitIdle(void);
+void VL53LX_TxDmaClear(void);
+void VL53LX_TxDmaOnError(void);
+uint8_t VL53LX_TxDmaActive(void);
+
 
 /**
  * @brief  Writes a single byte to the device

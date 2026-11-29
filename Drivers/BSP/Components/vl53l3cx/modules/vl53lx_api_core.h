@@ -197,6 +197,9 @@ VL53LX_Error VL53LX_clear_interrupt_and_enable_next_range(
 
 
 
+/* Huy DMA doc histogram dang treo va dua FMPI2C1 ve READY (dung cho watchdog ToF). */
+void VL53LX_HistDmaAbort(void);
+
 VL53LX_Error VL53LX_get_histogram_bin_data(
 	VL53LX_DEV                   Dev,
 	VL53LX_histogram_bin_data_t *phist_data);

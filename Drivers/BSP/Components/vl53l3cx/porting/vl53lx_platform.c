@@ -47,12 +47,98 @@ static volatile uint8_t vl53lx_dma_rx_error = 0U;
 /* Private functions prototypes */
 static VL53LX_Error VL53LX_Delay(VL53LX_DEV Dev, uint32_t Delay);
 
+/* TOF_TIMING_DEBUG: tong so chu ky CPU nam trong I2C blocking (go bo sau khi do). */
+volatile uint32_t vl53lx_dbg_i2c_cyc = 0U;
+
+/* ---- Ghi I2C bang DMA (khong chan CPU) ----
+ * Dung cho khoi cau hinh 68 byte cua init_and_start_range moi khung do.
+ * Buffer rieng: _I2CBuffer duoc cac lenh blocking dung lai, khong the de DMA doc.
+ * Moi truy cap I2C sau do deu goi VL53LX_I2cWaitIdle() truoc -> thu tu lenh giu nguyen. */
+#define VL53LX_TX_DMA_WAIT_TIMEOUT_MS 5U
+static uint8_t vl53lx_tx_dma_buf[256];
+static volatile uint8_t vl53lx_tx_dma_active = 0U;
+volatile uint16_t vl53lx_tx_dma_err_count = 0U;  /* loi/timeout ghi DMA (debug) */
+
+void VL53LX_HistDmaAbort(void);   /* vl53lx_api_core.c */
+
+void VL53LX_I2cWaitIdle(void)
+{
+	uint32_t t0;
+
+	if (vl53lx_tx_dma_active == 0U)
+		return;
+
+	t0 = HAL_GetTick();
+	while (vl53lx_tx_dma_active != 0U) {
+		if ((HAL_GetTick() - t0) > VL53LX_TX_DMA_WAIT_TIMEOUT_MS) {
+			vl53lx_tx_dma_err_count++;
+			VL53LX_HistDmaAbort();   /* huy ca TX, reset FMPI2C */
+			break;
+		}
+	}
+}
+
+void VL53LX_TxDmaClear(void)
+{
+	vl53lx_tx_dma_active = 0U;
+}
+
+uint8_t VL53LX_TxDmaActive(void)
+{
+	return vl53lx_tx_dma_active;
+}
+
+/* Goi tu HAL_FMPI2C_ErrorCallback. Cam bien khong nhan duoc lenh start ->
+ * khong ngat nua -> TOF_Watchdog se khoi dong lai. */
+void VL53LX_TxDmaOnError(void)
+{
+	if (vl53lx_tx_dma_active != 0U) {
+		vl53lx_tx_dma_active = 0U;
+		vl53lx_tx_dma_err_count++;
+	}
+}
+
+void HAL_FMPI2C_MasterTxCpltCallback(FMPI2C_HandleTypeDef *hfmpi2c)
+{
+	if (hfmpi2c == &hfmpi2c1)
+		vl53lx_tx_dma_active = 0U;
+}
+
+VL53LX_Error VL53LX_WriteMulti_DMA(VL53LX_DEV Dev, uint16_t index, uint8_t *pdata, uint32_t count)
+{
+	if ((Dev == NULL) || (pdata == NULL) || (count == 0U) ||
+	    (count > (sizeof(vl53lx_tx_dma_buf) - 2U)))
+		return VL53LX_ERROR_INVALID_PARAMS;
+
+	VL53LX_I2cWaitIdle();
+
+	vl53lx_tx_dma_buf[0] = (uint8_t)(index >> 8);
+	vl53lx_tx_dma_buf[1] = (uint8_t)(index & 0xFFU);
+	memcpy(&vl53lx_tx_dma_buf[2], pdata, count);
+
+	vl53lx_tx_dma_active = 1U;
+	if (HAL_FMPI2C_Master_Transmit_DMA(&hfmpi2c1, Dev->IO.Address,
+			vl53lx_tx_dma_buf, (uint16_t)(count + 2U)) != HAL_OK) {
+		vl53lx_tx_dma_active = 0U;
+		return VL53LX_ERROR_CONTROL_INTERFACE;
+	}
+	return VL53LX_ERROR_NONE;
+}
+
 int _I2CWrite(VL53LX_DEV Dev, uint8_t *pdata, uint32_t count) {
-	return Dev->IO.WriteReg(Dev->IO.Address, pdata, count);
+	const uint32_t c0 = DWT->CYCCNT;
+	VL53LX_I2cWaitIdle();
+	int r = Dev->IO.WriteReg(Dev->IO.Address, pdata, count);
+	vl53lx_dbg_i2c_cyc += DWT->CYCCNT - c0;
+	return r;
 }
 
 int _I2CRead(VL53LX_DEV Dev, uint8_t *pdata, uint32_t count) {
-	return Dev->IO.ReadReg(Dev->IO.Address, pdata, count);
+	const uint32_t c0 = DWT->CYCCNT;
+	VL53LX_I2cWaitIdle();
+	int r = Dev->IO.ReadReg(Dev->IO.Address, pdata, count);
+	vl53lx_dbg_i2c_cyc += DWT->CYCCNT - c0;
+	return r;
 }
 
 VL53LX_Error VL53LX_WriteMulti(VL53LX_DEV Dev, uint16_t index, uint8_t *pdata, uint32_t count) {

@@ -21,6 +21,17 @@
 #include "vl53lx_platform.h"
 #include "vl53lx_api.h"
 #include <string.h>
+#include "stm32f4xx.h"
+
+/* TOF_TIMING_DEBUG: tach thoi gian GetDistance (chu ky CPU, 180 MHz). Go bo sau khi do. */
+extern volatile uint32_t vl53lx_dbg_i2c_cyc;
+volatile struct {
+  uint32_t poll_total, poll_i2c;       /* is_new_data_ready */
+  uint32_t result_total, result_i2c;   /* GetMultiRangingData + chuyen ket qua */
+  uint32_t clear_total, clear_i2c;     /* ClearInterruptAndStartMeasurement */
+  uint32_t p2_total, p2_max, p2_count; /* pha 2 (co du lieu) */
+  uint32_t p1_total, p1_i2c, p1_count; /* pha 1 (khoi dong DMA) */
+} tof_dbg;
 
 /** @addtogroup BSP
   * @{
@@ -350,6 +361,11 @@ int32_t VL53L3CX_GetDistance(VL53L3CX_Object_t *pObj, VL53L3CX_Result_t *pResult
   {
     ret = VL53L3CX_ERROR;
   }
+  /* TOF_TIMING_DEBUG */
+  const uint32_t d_c0 = DWT->CYCCNT;
+  const uint32_t d_i0 = vl53lx_dbg_i2c_cyc;
+  uint32_t d_c1 = d_c0, d_i1 = d_i0, d_c2 = d_c0, d_i2 = d_i0;
+
   if (ret == VL53L3CX_OK)
   {
     if (pObj->IsBlocking == 1U)
@@ -361,12 +377,17 @@ int32_t VL53L3CX_GetDistance(VL53L3CX_Object_t *pObj, VL53L3CX_Result_t *pResult
       ret = vl53l3cx_poll_for_measurement(pObj, 0U);
     }
   }
+  d_c1 = DWT->CYCCNT; d_i1 = vl53lx_dbg_i2c_cyc;
 
   if (ret == VL53L3CX_OK)
   {
     ret = vl53l3cx_get_result(pObj, pResult);
+    d_c2 = DWT->CYCCNT; d_i2 = vl53lx_dbg_i2c_cyc;
     if (ret == VL53L3CX_TIMEOUT)
     {
+      tof_dbg.p1_total = d_c2 - d_c0;
+      tof_dbg.p1_i2c = d_i2 - d_i0;
+      tof_dbg.p1_count++;
       return VL53L3CX_TIMEOUT;
     }
     if (ret != VL53L3CX_OK)
@@ -376,6 +397,15 @@ int32_t VL53L3CX_GetDistance(VL53L3CX_Object_t *pObj, VL53L3CX_Result_t *pResult
     else if (pObj->IsContinuous == 1U)
     {
       ret = (int32_t)VL53LX_ClearInterruptAndStartMeasurement(pObj);
+      {
+        const uint32_t d_c3 = DWT->CYCCNT, d_i3 = vl53lx_dbg_i2c_cyc;
+        tof_dbg.poll_total   = d_c1 - d_c0;  tof_dbg.poll_i2c   = d_i1 - d_i0;
+        tof_dbg.result_total = d_c2 - d_c1;  tof_dbg.result_i2c = d_i2 - d_i1;
+        tof_dbg.clear_total  = d_c3 - d_c2;  tof_dbg.clear_i2c  = d_i3 - d_i2;
+        tof_dbg.p2_total     = d_c3 - d_c0;
+        if (tof_dbg.p2_total > tof_dbg.p2_max) tof_dbg.p2_max = tof_dbg.p2_total;
+        tof_dbg.p2_count++;
+      }
     }
     else
     {

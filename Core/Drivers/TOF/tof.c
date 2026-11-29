@@ -6,6 +6,7 @@
  */
 #include "tof.h"
 #include "custom_ranging_sensor.h"
+#include "vl53lx_api_core.h"
 #include <string.h>
 
 long tof_last_distance_mm = 0;
@@ -60,9 +61,20 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
     return 1U;
 }
 
+/* Lan cuoi co mot khung do ket thuc (ke ca khung loi). Watchdog dua vao day. */
+static uint32_t tof_last_event_ms = 0U;
+volatile uint16_t tof_recover_count = 0U;
+
+static VL53L3CX_Object_t *TOF_Obj(void)
+{
+    return (VL53L3CX_Object_t *)CUSTOM_RANGING_CompObj[CUSTOM_VL53L3CX];
+}
+
 int32_t TOF_Init(void) {
     int32_t ret;
-    
+
+    tof_last_event_ms = HAL_GetTick();
+
     ret = CUSTOM_RANGING_SENSOR_Init(CUSTOM_VL53L3CX);
     if (ret != BSP_ERROR_NONE)
     {
@@ -82,16 +94,26 @@ int32_t TOF_Init(void) {
     }
     
     ret = CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
+    tof_last_event_ms = HAL_GetTick();
     return ret;
 }
 
+/* Khoi dong lai day du (XSHUT + boot + RefSpad): chan CPU hang chuc ms,
+ * chi goi khi drone khong bay. */
 int32_t TOF_Reinitialize(void)
 {
-    int32_t ret;
+    VL53L3CX_Object_t *obj = TOF_Obj();
 
-    ret = CUSTOM_RANGING_SENSOR_Stop(CUSTOM_VL53L3CX);
-    if (ret != BSP_ERROR_NONE)
-        return ret;
+    VL53LX_HistDmaAbort();
+    if (obj != NULL)
+    {
+        /* Cam bien co the dang treo: bo qua loi Stop. XSHUT trong Init se reset
+         * chip, nen xoa co de VL53L3CX_Init/Start khong tu choi lan goi thu hai. */
+        if (obj->IsRanging != 0U)
+            (void)CUSTOM_RANGING_SENSOR_Stop(CUSTOM_VL53L3CX);
+        obj->IsRanging = 0U;
+        obj->IsInitialized = 0U;
+    }
 
     tof_last_distance_mm = 0;
     tof_sample_sequence = (uint16_t)((tof_sample_sequence ^ 0x4000U) & 0x7FFFU);
@@ -99,9 +121,60 @@ int32_t TOF_Reinitialize(void)
     return TOF_Init();
 }
 
+/* Khoi dong lai nhe: chi Stop + Start ranging (vai lenh ghi I2C, khong cho),
+ * an toan khi dang bay. Cau hinh va hieu chuan giu nguyen. */
+static int32_t TOF_SoftRestart(void)
+{
+    VL53L3CX_Object_t *obj = TOF_Obj();
+
+    VL53LX_HistDmaAbort();
+    if ((obj == NULL) || (obj->IsInitialized == 0U))
+        return BSP_ERROR_NO_INIT;
+
+    if (obj->IsRanging != 0U)
+        (void)CUSTOM_RANGING_SENSOR_Stop(CUSTOM_VL53L3CX);
+    obj->IsRanging = 0U;   /* Stop loi thi van phai cho phep Start */
+
+    return CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
+}
+
+uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
+{
+    int32_t ret;
+
+    if (tof_enabled == 0U)
+    {
+        /* Khi tat ToF, ngat bi bo qua -> cam bien dung cho clear interrupt.
+         * Dat lai moc de bat lai thi watchdog moi khoi dong lai sau timeout. */
+        tof_last_event_ms = now_ms;
+        return 0U;
+    }
+
+    if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
+        return 0U;
+
+    tof_last_event_ms = now_ms;   /* gioi han tan suat thu lai */
+    tof_recover_count++;
+
+    ret = TOF_SoftRestart();
+    if ((ret != BSP_ERROR_NONE) && (allow_full_reinit != 0U))
+        ret = TOF_Reinitialize();
+
+    tof_last_event_ms = HAL_GetTick();
+    return (ret == BSP_ERROR_NONE) ? 1U : 0U;
+}
+
 uint8_t TOF_distance(long *distance)
 {
-    if (CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result) == BSP_ERROR_NONE)
+    int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
+
+    if (ret == BSP_ERROR_BUSY)
+    {
+        return TOF_PENDING;
+    }
+
+    tof_last_event_ms = HAL_GetTick();
+    if (ret == BSP_ERROR_NONE)
     {
         return TOF_UpdateDistanceFromResult(distance);
     }
