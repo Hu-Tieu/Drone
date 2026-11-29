@@ -636,6 +636,7 @@ typedef struct {
 #define TEMP_COMP_T_MIN_C               (-20.0f)      /* ngoai khoang -> bo mau nhiet */
 #define TEMP_COMP_T_MAX_C               (85.0f)
 #define TEMP_COMP_T_LPF_K               0.3f          /* moi lan co nhiet moi (~1.4 Hz) */
+#define CALIB_TCOMP_WAIT_SAMPLES        1600U         /* calib cho nhiet chip toi da 2 s (800 Hz) */
 
 /* Mac dinh uoc luong goc (= gia tri hang so truoc day, rieng bias: TAT) */
 #define ANGLE_EST_NORM_SIGMA_DEFAULT        0.5f    /* m/s^2 */

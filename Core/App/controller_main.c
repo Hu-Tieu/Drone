@@ -932,6 +932,22 @@ void Controller_ProcessResetCalibration(ControlSystem_t *sys)
         return;
     }
 
+    /* Cho bu nhiet IMU co hieu luc truoc khi lay mau calib: nhiet do chip doc
+     * lan dau sau ~0.64 s, calib 100 mau (~0.125 s) luc khoi dong truoc day xong
+     * TRUOC do -> rate_offset / trim do tren gia tri chua bu, sau do omega nhay
+     * k*(T - 30 C) (truc x ~0.2 deg/s o 45 C). Khong doc duoc nhiet (IMU loi)
+     * thi sau 2 s van calib nhu cu. */
+    if ((sys->reset_calib.angle_active || sys->reset_calib.rate_active) &&
+        (g_filter_tuning.temp_comp != 0U) && (g_tcomp_valid == 0U))
+    {
+        static uint16_t s_tcomp_wait = 0U;
+        if (s_tcomp_wait < CALIB_TCOMP_WAIT_SAMPLES)
+        {
+            s_tcomp_wait++;
+            return;
+        }
+    }
+
     if (sys->reset_calib.angle_active)
     {
         /* 100 samples from the two independent attitude sources. */
