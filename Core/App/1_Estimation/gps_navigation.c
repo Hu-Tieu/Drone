@@ -12,7 +12,6 @@ static void gps_nav_set_home(GpsNav_t *nav, const GPS_Data_t *gps)
     nav->home_lat_e7 = gps->lat_e7;
     nav->home_lon_e7 = gps->lon_e7;
     nav->home_hmsl_mm = gps->hmsl_mm;
-    /* 1e-7 deg -> rad -> m tren mat cau */
     nav->m_per_e7_lat = 1e-7f * DEG2RAD * EARTH_RADIUS_M;
     nav->m_per_e7_lon = nav->m_per_e7_lat * cosf(lat_rad);
     nav->home_set = 1U;
@@ -52,9 +51,7 @@ static uint8_t gps_nav_check(GpsNav_t *nav, const GPS_Data_t *gps)
     uint8_t fail = 0U;
     const float h_acc_m = (float)gps->h_acc_mm * 0.001f;
     const float s_acc_m_s = (float)gps->s_acc_mm_s * 0.001f;
-    /* Tre: dang ok thi chiu duoc hAcc toi OFF, dang khong ok phai xuong duoi ON */
     const float h_acc_lim = (nav->gps_ok != 0U) ? nav_cfg.hacc_off_m : nav_cfg.hacc_on_m;
-    /* Rate thap (vd 2 Hz) -> 300 ms la qua ngan: cho 3 chu ky do */
     uint32_t max_age_ms = 3U * (uint32_t)GPS_GetConfig()->meas_period_ms;
     if (max_age_ms < GPS_NAV_MAX_AGE_MS)
         max_age_ms = GPS_NAV_MAX_AGE_MS;
@@ -79,7 +76,6 @@ void GpsNav_Update(GpsNav_t *nav, const GPS_Data_t *gps, uint8_t armed)
     nav->fail_reasons = gps_nav_check(nav, gps);
     nav->gps_ok = (uint8_t)(nav->fail_reasons == 0U);
 
-    /* ARM moi (roi SAFETY) -> chup lai home o vi tri cat canh */
     if ((armed != 0U) && (nav->was_armed == 0U))
         nav->home_set = 0U;
     nav->was_armed = armed;
@@ -90,12 +86,10 @@ void GpsNav_Update(GpsNav_t *nav, const GPS_Data_t *gps, uint8_t armed)
     if (nav->home_set == 0U)
         gps_nav_set_home(nav, gps);
 
-    /* Chi tinh lai khi co NAV-PVT moi */
     if (gps->update_count == nav->last_update_count)
         return;
     nav->last_update_count = gps->update_count;
 
-    /* Hieu int32 truoc (khong mat do chinh xac), roi moi doi sang met */
     nav->pos_n = (float)(gps->lat_e7 - nav->home_lat_e7) * nav->m_per_e7_lat;
     nav->pos_e = (float)(gps->lon_e7 - nav->home_lon_e7) * nav->m_per_e7_lon;
     nav->pos_d = -(float)(gps->hmsl_mm - nav->home_hmsl_mm) * 0.001f;

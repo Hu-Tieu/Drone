@@ -1,13 +1,13 @@
-/* =====================================================================
- * runtime_diag.c - chan doan thoi gian / rung
- *   Vao     : task_table.c (thoi gian tac vu, doc ToF, phan du LPF)
- *   Ra      : SchedulerDiag_t -> rf24.c Packet5 (max/RMS tu lan doc truoc)
- * ===================================================================== */
+/* ============================================================
+ *        runtime_diag.c - chan doan thoi gian / rung
+ * ============================================================ */
 #include "6_Runtime/runtime_diag.h"
 #include "main.h"
 #include <math.h>
 
-/* ---------------- Chan doan (telemetry Packet5, xem Scheduler_DiagSnapshot) ------- */
+/* ============================================================
+ * Chan doan (telemetry Packet5, xem Scheduler_DiagSnapshot)
+ * ============================================================ */
 static uint32_t diag_loop_max_cyc = 0U;
 static uint8_t  diag_loop_max_task = 0U;
 static uint32_t diag_tof_max_cyc = 0U;
@@ -43,7 +43,9 @@ void Diag_AddAccelResidual(float dx, float dy, float dz)
     diag_accel_n++;
 }
 
-/* ---------------- Chan doan (telemetry Packet5) ---------------- */
+/* ============================================================
+ *               Chan doan (telemetry Packet5)
+ * ============================================================ */
 static uint16_t diag_cyc_to_us(uint32_t cyc)
 {
     const uint32_t us = cyc / (SystemCoreClock / 1000000U);

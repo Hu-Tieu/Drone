@@ -1,10 +1,6 @@
-/* =====================================================================
- * angle_controller.c - vong goc roll/pitch (vong ngoai)
- *   Tan so  : 200 Hz (ANGLE_LOOP_HZ)
- *   Vao     : signals.angle_sp (2_Guidance), state.euler (attitude_estimator)
- *   Ra      : signals.rate_sp.p/q
- *   Goi boi : 6_Runtime/task_table.c -> gyro_process_sample
- * ===================================================================== */
+/* ============================================================
+ *   angle_controller.c - vong goc roll/pitch (vong ngoai)
+ * ============================================================ */
 #include "3_Control/angle_controller.h"
 #include "Config/filter_params.h"
 #include "Lib/math_utils.h"
@@ -24,9 +20,11 @@ void Controller_Angle_Loop(AngleController_t *actrl,DroneState_t *state,
     float err_roll  = angle_sp->roll  - state->euler.x;
     float err_pitch = angle_sp->pitch - state->euler.y;
 
-    const float DB = Controller_GetFilterTuning()->angle_deadband_rad;  /* chinh tu PC, mac dinh 0 */
+    const float DB = Controller_GetFilterTuning()->angle_deadband_rad;
 
-    // ===== ROLL =====
+    /* ============================================================
+     *                            ROLL
+     * ============================================================ */
     if (fabsf(err_roll) > DB)
     {
         rate_sp->p = PID_Update(&actrl->roll, angle_sp->roll, state->euler.x,
@@ -38,7 +36,9 @@ void Controller_Angle_Loop(AngleController_t *actrl,DroneState_t *state,
         actrl->roll.integrator = 0.0f;
     }
 
-    // ===== PITCH =====
+    /* ============================================================
+     *                           PITCH
+     * ============================================================ */
     if (fabsf(err_pitch) > DB)
     {
         rate_sp->q = PID_Update(&actrl->pitch, angle_sp->pitch, state->euler.y,

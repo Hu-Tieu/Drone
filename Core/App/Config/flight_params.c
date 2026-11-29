@@ -1,8 +1,6 @@
-/* =====================================================================
+/* ============================================================
  * flight_params.c - tham so bay chinh tu PC (cat canh, bu nghieng)
- *   Vao     : goi RX_FLIGHT_TUNING_MAGIC tu rf24.c (Scheduler_SetFlightTuning)
- *   Dung boi: 5_Supervisor (flight_mode, ground_detector), 2_Guidance, 3_Control
- * ===================================================================== */
+ * ============================================================ */
 #include "Config/flight_params.h"
 #include "flight_system.h"
 #include "Lib/math_utils.h"
@@ -35,7 +33,6 @@ uint8_t Scheduler_SetFlightTuning(const FlightTuning_t *tuning)
     FlightTuning_t t = *tuning;
     t.pid_enable_ratio    = clamp_range_f(t.pid_enable_ratio, 0.1f, 1.0f);
     t.landed_ratio        = clamp_range_f(t.landed_ratio, 0.2f, 1.2f);
-    /* tre: nguong quay lai mat dat phai thap hon nguong cat canh */
     t.ground_return_ratio = clamp_range_f(t.ground_return_ratio, 0.1f, t.landed_ratio);
     if (t.airborne_confirm_ms > 3000U)
         t.airborne_confirm_ms = 3000U;

@@ -1,16 +1,15 @@
-/* =====================================================================
- * pid.c - bo dieu khien PID dung chung
- *   Dung boi: 3_Control/angle_controller.c, rate_controller.c, altitude_hold.c
- * ===================================================================== */
+/* ============================================================
+ *            pid.c - bo dieu khien PID dung chung
+ * ============================================================ */
 #include "Lib/pid.h"
 #include "Lib/math_utils.h"
 
 #define PID_DERIVATIVE_CUTOFF_HZ 30.0f
 #define PID_DERIVATIVE_OUTPUT_LIMIT_FRACTION 0.25f
 
-/* =========================================================
- *                PID INITIALIZATION
- * ========================================================= */
+/* ============================================================
+ *                     PID INITIALIZATION
+ * ============================================================ */
 void PID_Init(PID_t *pid, float kp, float ki, float kd,
                      float out_min, float out_max)
 {
@@ -28,30 +27,29 @@ void PID_Init(PID_t *pid, float kp, float ki, float kd,
     pid->out_max = out_max;
 }
 
-/* =========================================================
- *                    PID UPDATE
- * ========================================================= */
+/* ============================================================
+ *                         PID UPDATE
+ * ============================================================ */
 float PID_Update(PID_t *pid, float setpoint, float measurement, float dt,
                         uint8_t wrap_measurement)
 {
-    /* =============================
-     * 1. Error
-     * ============================= */
+    /* ============================================================
+     *                          1. Error
+     * ============================================================ */
     float error = setpoint - measurement;
 
-    /* =============================
-     * 2. Proportional
-     * ============================= */
+    /* ============================================================
+     *                      2. Proportional
+     * ============================================================ */
     float P = pid->kp * error;
 
-    /* =============================
-     * 3. Integral (with anti-windup)
-     * ============================= */
+    /* ============================================================
+     *               3. Integral (with anti-windup)
+     * ============================================================ */
     pid->integrator += error * dt;
 
     float I = pid->ki * pid->integrator;
 
-    /* Derivative on measurement avoids a kick when the setpoint changes. */
     if (pid->derivative_initialized == 0U)
     {
         pid->prev_measurement = measurement;
@@ -77,19 +75,18 @@ float PID_Update(PID_t *pid, float setpoint, float measurement, float dt,
                           PID_DERIVATIVE_OUTPUT_LIMIT_FRACTION;
     D = clampf(D, -d_limit, d_limit);
 
-    /* =============================
-     * 5. Raw output
-     * ============================= */
+    /* ============================================================
+     *                       5. Raw output
+     * ============================================================ */
     float output = P + I + D;
 
-    /* =============================
-     * 6. Saturation 
-     * ============================= */
+    /* ============================================================
+     *                       6. Saturation
+     * ============================================================ */
     if (output > pid->out_max)
     {
         output = pid->out_max;
 
-        /* Prevent further windup */
         if (error > 0.0f)
             pid->integrator -= error * dt;
     }
@@ -101,17 +98,17 @@ float PID_Update(PID_t *pid, float setpoint, float measurement, float dt,
             pid->integrator -= error * dt;
     }
 
-    /* =============================
-     * 7. Store previous error
-     * ============================= */
+    /* ============================================================
+     *                  7. Store previous error
+     * ============================================================ */
     pid->prev_error = error;
 
     return output;
 }
 
- /* =========================================================
+ /* ============================================================
   *                    PID INTEGRATOR RESET
-  * ========================================================= */
+  * ============================================================ */
 
 void PID_Reset(PID_t *pid)
 {

@@ -1,7 +1,6 @@
 #ifndef APP_3_CONTROL_RATE_CONTROLLER_H_
 #define APP_3_CONTROL_RATE_CONTROLLER_H_
 
-/* Vong trong: sai so toc do goc -> momen. */
 #include "flight_types.h"
 #include "Lib/pid.h"
 
@@ -27,4 +26,4 @@ void Rate_PID_Reset(RateController_t *rctrl);
 void Torque_PID_Reset(Torque_t *torque_pid);
 void Controller_Rate_Loop(RateController_t *rctrl, DroneState_t *state, Torque_t *torque_pid, RateSetpoint_t *rate_sp);
 
-#endif /* APP_3_CONTROL_RATE_CONTROLLER_H_ */
+#endif

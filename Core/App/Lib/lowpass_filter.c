@@ -1,14 +1,12 @@
-/* =====================================================================
- * lowpass_filter.c - loc thong thap bac 1 / bac 2
- *   Dung boi: 1_Estimation/sensor_prefilter.c, Config/filter_params.c, flight_system.c
- * ===================================================================== */
+/* ============================================================
+ *      lowpass_filter.c - loc thong thap bac 1 / bac 2
+ * ============================================================ */
 #include "Lib/lowpass_filter.h"
 #include <math.h>
 
-/* =========================================================
- *                LOW-PASS FILTER INITIALIZATION
- * ========================================================= */
-/* Chi tinh lai he so, giu trang thai d1 de doi cutoff khi dang chay khong bi giat */
+/* ============================================================
+ *               LOW-PASS FILTER INITIALIZATION
+ * ============================================================ */
 void LPF_FirstOrder_SetCutoff(FirstOrderLPF_t *f, float cutoff_freq, float dt)
 {
     float RC = 1.0f / (2.0f * M_PI * cutoff_freq);
@@ -29,7 +27,6 @@ float LPF_FirstOrder_Update(FirstOrderLPF_t *f, float input)
     return f->d1;
 }
 
-/* Chi tinh lai he so Butterworth, giu trang thai d1/d2 */
 void LPF_SecondOrder_SetCutoff(SecondOrderLPF_t *f, float cutoff_freq, float dt)
 {
     float K = tanf(M_PI * cutoff_freq * dt);

@@ -1,10 +1,6 @@
-/* =====================================================================
- * ground_detector.c - phat hien o dat / da cat canh
- *   Tan so  : 800 Hz
- *   Vao     : signals.thrust_sp, PID co dang chay, FlightTuning_t
- *   Ra      : on_ground (khoa I, bu nghieng, giu do cao chi khi da bay)
- *   Goi boi : 6_Runtime/task_table.c -> gyro_process_sample
- * ===================================================================== */
+/* ============================================================
+ *     ground_detector.c - phat hien o dat / da cat canh
+ * ============================================================ */
 #include "5_Supervisor/ground_detector.h"
 #include "flight_system.h"
 
@@ -16,8 +12,6 @@ uint8_t Scheduler_IsOnGround(void)
     return on_ground;
 }
 
-/* Tren dat -> cat canh: thrust >= LANDED_THRUST_RATIO * m * g lien tuc AIRBORNE_CONFIRM_MS.
- * Dang bay -> tren dat: PID tat hoac thrust < GROUND_RETURN_THRUST_RATIO * m * g. */
 void GroundDetector_Update(const ControlSystem_t *sys, uint8_t pid_active)
 {
     const uint16_t confirm_ticks =
@@ -37,7 +31,6 @@ void GroundDetector_Update(const ControlSystem_t *sys, uint8_t pid_active)
         on_ground = 0U;
 }
 
-/* Tren dat: giu I = 0 (P, D van chay de giu drone thang khi tang ga) */
 void GroundDetector_FreezeIntegrators(ControlSystem_t *sys)
 {
     sys->rate_ctrl.p.integrator = 0.0f;

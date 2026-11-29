@@ -4,9 +4,6 @@
 
 volatile flag_t g_flag;
 
-/* Phase-shift knobs (microseconds) for non-rate loops.
- * Defaults spread events to reduce same-tick collisions; users can tune at runtime.
- */
 volatile uint32_t g_phase_angle_us = 10U;
 volatile uint32_t g_phase_velocity_us = 1250U;
 volatile uint32_t g_phase_position_us = 2500U;
@@ -34,9 +31,6 @@ static uint32_t scheduler_phase_us_to_tick_offset(uint32_t phase_us, uint32_t di
     return (phase_ticks % divider);
 }
 
-/* telemetry helpers removed (unused) */
-
-/* helper used by the public accessors below */
 static int32_t scheduler_flag_to_index(system_flag_t flag)
 {
     uint32_t idx;
@@ -57,10 +51,6 @@ static int32_t scheduler_flag_to_index(system_flag_t flag)
     return -1;
 }
 
-/* (Telemetry getters removed) */
-
-
-
 static void Scheduler_SetFlagWithTimestamp(system_flag_t flag)
 {
     int32_t idx = scheduler_flag_to_index(flag);
@@ -70,14 +60,12 @@ static void Scheduler_SetFlagWithTimestamp(system_flag_t flag)
         return;
     }
 
-    /* TIM6 (prio 1) co the bi ngat prio 0 chen giua doc-sua-ghi -> khoa ngat */
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     g_flag.system |= flag;
     __set_PRIMASK(primask);
 }
 
-/* Task handlers va Scheduler_RunTasks nam trong 6_Runtime/task_table.c */
 #include "6_Runtime/task_table.h"
 
 void Scheduler_SetFlagFromISR(system_flag_t flag)
@@ -85,7 +73,6 @@ void Scheduler_SetFlagFromISR(system_flag_t flag)
     Scheduler_SetFlagWithTimestamp(flag);
 }
 
-/* Nam ngoai sys -> khong bi memset khi reset sensor */
 static volatile uint8_t g_pending_reset_source = RESET_SOURCE_BOOT;
 static volatile uint8_t g_last_reset_source = RESET_SOURCE_BOOT;
 static volatile uint8_t g_reset_count = 0U;
@@ -105,7 +92,6 @@ void Scheduler_CommitSensorReset(void)
 
 void Scheduler_CaptureBootReason(void)
 {
-    /* POR cung bat PINRST -> xet POR/BOR truoc */
     if ((__HAL_RCC_GET_FLAG(RCC_FLAG_PORRST) != 0U) || (__HAL_RCC_GET_FLAG(RCC_FLAG_BORRST) != 0U))
         g_boot_reason = BOOT_REASON_POWER;
     else if (__HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST) != 0U)
@@ -126,8 +112,9 @@ uint16_t Scheduler_ResetStatusBits(void)
                       ((uint16_t)(g_boot_reason & 0x03U) << 14));
 }
 
-/* Scheduler_SelectHighestPriority removed (unused) */
-/* ================= SCHEDULER ================= */
+/* ============================================================
+ *                         SCHEDULER
+ * ============================================================ */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance != TIM6)
@@ -140,23 +127,29 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
     tick = scheduler_tick;
     scheduler_tick++;
-    
-    /* ===================== GYRO UPDATE ===================== */
+
+    /* ============================================================
+     *                        GYRO UPDATE
+     * ============================================================ */
     if (++div_gyro>= DIV_GYRO_UPDATE)
     {
         div_gyro = 0;
-        Scheduler_GyroReadFromISR();   /* phat lenh doc IMU ngay trong ngat */
+        Scheduler_GyroReadFromISR();
     }
     lower_phase_tick = scheduler_phase_us_to_tick_offset(g_phase_lower_us, DIV_LOWER_LOOP);
 
-    /* ================= LOWER LOOP (phase-shifted) ================= */
+    /* ============================================================
+     *                 LOWER LOOP (phase-shifted)
+     * ============================================================ */
     if ((tick % DIV_LOWER_LOOP) == lower_phase_tick)
     {
         Scheduler_SetFlagWithTimestamp(FLAG_LOWER_LOOP);
     }
 }
 
-/* ================= RF24 AND VL53CX FLAGS ================= */
+/* ============================================================
+ *                   RF24 AND VL53CX FLAGS
+ * ============================================================ */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
     static uint32_t last_button_press_ms = 0U;
     static uint8_t button_seen = 0U;
@@ -183,7 +176,9 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
   }
 }
 
-/* ================= VBAT UPDATE FLAGS ================= */
+/* ============================================================
+ *                     VBAT UPDATE FLAGS
+ * ============================================================ */
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc)
 {
     if (hadc->Instance == ADC1)

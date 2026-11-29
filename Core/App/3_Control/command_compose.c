@@ -1,22 +1,18 @@
-/* =====================================================================
- * command_compose.c - ghep torque + thrust truoc mixer
- *   Tan so  : 400 Hz (sau Controller_Rate_Loop)
- *   Vao     : signals.torque_pid, thrust_sp, goc estimator, torque FF tu PC
- *   Ra      : signals.torque_ff, torque_total; thrust da bu nghieng
- *   Goi boi : 6_Runtime/task_table.c -> gyro_process_sample
- * ===================================================================== */
+/* ============================================================
+ *    command_compose.c - ghep torque + thrust truoc mixer
+ * ============================================================ */
 #include "3_Control/command_compose.h"
 #include "flight_system.h"
 #include "Lib/math_utils.h"
 
-/* ---------------- Torque feedforward roll/pitch ----------------
- * Static de giu qua reset sensor (memset sys), ve 0 khi tat nguon. */
+/* ============================================================
+ *               Torque feedforward roll/pitch
+ * ============================================================ */
 static float g_torque_ff_x = 0.0f;
 static float g_torque_ff_y = 0.0f;
 
 uint8_t Controller_SetTorqueFF(float tau_x, float tau_y)
 {
-    /* So sanh dang !(a <= b) de chan ca NaN */
     if (!(fabsf(tau_x) <= TORQUE_FF_MAX_NM) || !(fabsf(tau_y) <= TORQUE_FF_MAX_NM))
         return 0U;
     g_torque_ff_x = tau_x;
@@ -39,8 +35,6 @@ void Controller_ComputeTorqueTotal(ControlSystem_t *sys, float thrust)
     sig->torque_total.tau_z = sig->torque_pid.tau_z;
 }
 
-/* Luc day dua cho mixer: bu phan luc nang mat di khi nghieng (chi khi da bay).
- * Dung goc estimator (so voi phuong thang dung that, chua tru trim). */
 float Control_TiltCompensatedThrust(const ControlSystem_t *sys)
 {
     const float thrust = sys->signals.thrust_sp;

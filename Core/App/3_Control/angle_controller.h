@@ -1,7 +1,6 @@
 #ifndef APP_3_CONTROL_ANGLE_CONTROLLER_H_
 #define APP_3_CONTROL_ANGLE_CONTROLLER_H_
 
-/* Vong ngoai: sai so goc -> rate mong muon. */
 #include "flight_types.h"
 #include "Lib/pid.h"
 
@@ -26,4 +25,4 @@ typedef struct {
 void Angle_PID_Reset(AngleController_t *actrl);
 void Controller_Angle_Loop(AngleController_t *actrl, DroneState_t *state, AngleSetpoint_t *angle_sp,RateSetpoint_t *rate_sp);
 
-#endif /* APP_3_CONTROL_ANGLE_CONTROLLER_H_ */
+#endif

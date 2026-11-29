@@ -1,8 +1,6 @@
 #ifndef APP_FLIGHT_SYSTEM_H_
 #define APP_FLIGHT_SYSTEM_H_
 
-/* Header tong: include file nay la co toan bo kieu + API cua App
- * (thay cho controller_main.h cu). Thu tu include = thu tu luong tin hieu. */
 #include "flight_types.h"
 #include "IMU/accel_offset.h"
 
@@ -41,26 +39,33 @@
 #include "6_Runtime/runtime_diag.h"
 
 /* ============================================================
- *                      MAIN CONTROL SYSTEM
+ *                    MAIN CONTROL SYSTEM
  * ============================================================ */
 
 struct ControlSystem_t {
-
-    /* === Raw sensor input === */
+    /* ============================================================
+     *                      Raw sensor input
+     * ============================================================ */
     DroneSensor_t sensor;
     DroneState_t state;
-    /*=== Low-pass Filters === */
+    /* ============================================================
+     *                      Low-pass Filters
+     * ============================================================ */
     AccelLPF_t accel_lpf;
     GyroLPF_t gyro_lpf;
     MagLPF_t mag_lpf;
     FirstOrderLPF_t baro_lpf;
-    /* === Estimation result === */
+    /* ============================================================
+     *                     Estimation result
+     * ============================================================ */
     AttitudeEstimator_t estimator;
-    Vec3f_t attitude;     // roll pitch yaw (deg)
-    Vec3f_t rates;        // p q r (deg/s)
-    GpsNav_t gps_nav;     // tinh trang GPS + home + vi tri N/E (1_Estimation/gps_navigation.h)
+    Vec3f_t attitude;
+    Vec3f_t rates;
+    GpsNav_t gps_nav;
 
-    /* === Controllers === */
+    /* ============================================================
+     *                        Controllers
+     * ============================================================ */
     AngleController_t angle_ctrl;
     RateController_t  rate_ctrl;
     VelocityController_t velocity_ctrl;
@@ -69,19 +74,23 @@ struct ControlSystem_t {
     Inertia_t inertia;
     FeedForward_t feedforward;
 
-    /* === Control signals === */
+    /* ============================================================
+     *                      Control signals
+     * ============================================================ */
     ControlSignals_t signals;
 
-    /* === Runtime reset/calibration state === */
+    /* ============================================================
+     *              Runtime reset/calibration state
+     * ============================================================ */
     ResetCalibration_t reset_calib;
 
-    /* === Altitude === */
+    /* ============================================================
+     *                          Altitude
+     * ============================================================ */
     AltitudeEstimator_t alt_est;
     AltHold_t alt_hold;
-
 };
 
-/* Khoi tao toan bo bo loc, estimator, PID, tin hieu (boot + reset sensor) */
 void Controller_Init(ControlSystem_t *sys);
 
-#endif /* APP_FLIGHT_SYSTEM_H_ */
+#endif

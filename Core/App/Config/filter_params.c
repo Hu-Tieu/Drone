@@ -1,22 +1,15 @@
-/* =====================================================================
+/* ============================================================
  * filter_params.c - tham so bo loc / uoc luong goc (chinh tu PC)
- *   Vao     : goi RX_FILTER_TUNING_MAGIC tu rf24.c (Controller_SetFilterTuning)
- *   Ra      : cutoff LPF gyro/accel, alpha CF, trong so accel, bias, deadband
- *   Dung boi: 1_Estimation (attitude, calibration), 3_Control/angle_controller.c
- *   Ghi chu : giu qua reset sensor, ve mac dinh khi tat nguon
- * ===================================================================== */
+ * ============================================================ */
 #include "Config/filter_params.h"
 #include "flight_system.h"
 #include "Lib/lowpass_filter.h"
 #include "Lib/math_utils.h"
 
-/* Gioi han an toan cho tham so bo loc chinh tu PC.
- * Cutoff phai < Nyquist (gyro 800 Hz -> 400, accel 200 Hz -> 100). */
 #define FILTER_GYRO_CUTOFF_MIN_HZ   5.0f
 #define FILTER_GYRO_CUTOFF_MAX_HZ   300.0f
 #define FILTER_ACCEL_CUTOFF_MIN_HZ  0.5f
 #define FILTER_ACCEL_CUTOFF_MAX_HZ  80.0f
-/* PC gui (1 - alpha) * 1e6 dang uint16 -> alpha >= 1 - 65535e-6 = 0.9345 */
 #define FILTER_CF_ALPHA_MIN         0.94f
 #define FILTER_CF_ALPHA_MAX         0.99999f
 
@@ -71,7 +64,6 @@ uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *t
     t.accel_cutoff_hz = clamp_range_f(t.accel_cutoff_hz, FILTER_ACCEL_CUTOFF_MIN_HZ, FILTER_ACCEL_CUTOFF_MAX_HZ);
     t.cf_alpha_ground = clamp_range_f(t.cf_alpha_ground, FILTER_CF_ALPHA_MIN, FILTER_CF_ALPHA_MAX);
     t.cf_alpha_flight = clamp_range_f(t.cf_alpha_flight, FILTER_CF_ALPHA_MIN, FILTER_CF_ALPHA_MAX);
-    /* Uoc luong goc: sigma > 0 (chia), alpha settle < 1 */
     const float deg = (float)M_PI / 180.0f;
     t.norm_sigma_m_s2     = clamp_range_f(t.norm_sigma_m_s2, 0.05f, 5.0f);
     t.rate_sigma_rad_s    = clamp_range_f(t.rate_sigma_rad_s, 5.0f * deg, 1000.0f * deg);
@@ -91,7 +83,6 @@ uint8_t Controller_SetFilterTuning(ControlSystem_t *sys, const FilterTuning_t *t
     Controller_ApplyFilterCoefficients(sys);
     if (t.bias_enable == 0U)
     {
-        /* Tat hoc bias -> bo luon bias da hoc (khong de gia tri cu tru vao gyro) */
         sys->estimator.phi.bias = 0.0f;
         sys->estimator.theta.bias = 0.0f;
     }

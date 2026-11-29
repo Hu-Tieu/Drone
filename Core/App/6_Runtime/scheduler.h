@@ -1,19 +1,15 @@
 #ifndef CONTROLLER_SCHEDULER_H
 #define CONTROLLER_SCHEDULER_H
 
-/* Nhip he thong: tick TIM6, tan so cac vong, co (flag) bao tac vu san sang. */
-
 #include "stdint.h"
 
 /* ============================================================
- *                  SYSTEM BASE TIMING
+ *                     SYSTEM BASE TIMING
  * ============================================================ */
-#define SCHEDULER_BASE_HZ      1600U      // TIM6 = 1.6kHz master tick
-
+#define SCHEDULER_BASE_HZ      1600U
 
 /* ============================================================
- *                  CONTROL LOOP RATES
- *      (Chỉ chỉnh tần số ở đây)
+ *                     CONTROL LOOP RATES
  * ============================================================ */
 #define GYRO_UPDATE_HZ          800U
 #define ACCEL_UPDATE_HZ         200U
@@ -26,7 +22,6 @@
 #define LOWER_LOOP_HZ            10U
 #define TOF_POLL_HZ              20U
 
-/* Tham so cat canh / bu nghieng: xem Config/flight_params.h */
 /* ============================================================
  *                  AUTO DIVIDER CALCULATION
  * ============================================================ */
@@ -41,7 +36,7 @@
 #define DIV_LOWER_LOOP           (SCHEDULER_BASE_HZ / LOWER_LOOP_HZ)
 #define DIV_TOF_POLL             (SCHEDULER_BASE_HZ / TOF_POLL_HZ)
 /* ============================================================
- *                  SYSTEM FLAGS
+ *                        SYSTEM FLAGS
  * ============================================================ */
 typedef uint32_t system_flag_t;
 
@@ -50,64 +45,48 @@ typedef uint32_t system_flag_t;
 #define FLAG_VELOCITY_LOOP      (1U << 2)
 #define FLAG_POSITION_LOOP      (1U << 3)
 #define FLAG_LOWER_LOOP         (1U << 4)
-/* GPS: USART1 RX DMA co byte moi (IDLE / half / full) */
 #define FLAG_GPS                (1U << 5)
-/* bit 6: unused */
 #define FLAG_RF24_IRQ           (1U << 7)
 #define FLAG_VL53CX_IRQ         (1U << 8)
 #define FLAG_VBAT_HALF_UPDATE   (1U << 9)
 #define FLAG_VBAT_FULL_UPDATE   (1U << 10)
 #define FLAG_GYRO_UPDATE        (1U << 11)
-/* Receiver IBUS DMA complete flag */
 #define FLAG_RECEIVER_IBUS      (1U << 12)
-/* bit 13: khong dung nua (doc gyro phat truc tiep tu ngat TIM6) */
 
-/* Request a sensor/controller reset from the user button. */
 #define FLAG_SENSOR_RESET       (1U << 14)
 typedef struct
 {
     system_flag_t system;
 } flag_t;
 
-
 extern volatile flag_t g_flag;
 
-/* Runtime phase-shift configuration (microseconds) for non-rate loops.
- * Effective resolution is one scheduler tick: 1e6 / SCHEDULER_BASE_HZ (625us at 1600Hz).
- */
 extern volatile uint32_t g_phase_angle_us;
 extern volatile uint32_t g_phase_velocity_us;
 extern volatile uint32_t g_phase_position_us;
 extern volatile uint32_t g_phase_lower_us;
 
-/* Return one ready flag with highest priority. Returns 0 when no task is ready. */
-/* Scheduler_SelectHighestPriority removed (unused) */
-
-/* Set a scheduler flag from ISR/callback context. */
 void Scheduler_SetFlagFromISR(system_flag_t flag);
 
-/* ---- Theo doi reset (bao len PC qua Packet1.status_flags, rf24.h) ---- */
+/* ============================================================
+ * Theo doi reset (bao len PC qua Packet1.status_flags, rf24.h)
+ * ============================================================ */
 typedef enum {
-    RESET_SOURCE_BOOT   = 0U,   /* chua co reset sensor nao tu luc boot */
-    RESET_SOURCE_BUTTON = 1U,   /* USER button tren drone */
-    RESET_SOURCE_PC     = 2U,   /* lenh RESET ALL tu PC */
+    RESET_SOURCE_BOOT   = 0U,
+    RESET_SOURCE_BUTTON = 1U,
+    RESET_SOURCE_PC     = 2U,
 } ResetSource_t;
 
 typedef enum {
-    BOOT_REASON_POWER    = 0U,  /* cap nguon / brown-out */
-    BOOT_REASON_NRST     = 1U,  /* nut RESET (chan NRST) / ST-Link */
-    BOOT_REASON_SOFTWARE = 2U,  /* NVIC_SystemReset */
-    BOOT_REASON_WATCHDOG = 3U,  /* IWDG / WWDG / low-power */
+    BOOT_REASON_POWER    = 0U,
+    BOOT_REASON_NRST     = 1U,
+    BOOT_REASON_SOFTWARE = 2U,
+    BOOT_REASON_WATCHDOG = 3U,
 } BootReason_t;
 
-/* Yeu cau reset sensor (dat FLAG_SENSOR_RESET), ghi nho nguon */
 void Scheduler_RequestSensorReset(ResetSource_t source);
-/* Goi trong reset_sensor_and_control_state(): tang bo dem, chot nguon */
 void Scheduler_CommitSensorReset(void);
-/* Doc + xoa co reset RCC, goi 1 lan som trong main() */
 void Scheduler_CaptureBootReason(void);
-/* Cac bit reset cho status_flags (TELEM_STATUS_RESET_* trong rf24.h) */
 uint16_t Scheduler_ResetStatusBits(void);
-
 
 #endif
