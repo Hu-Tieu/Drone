@@ -33,7 +33,7 @@ uint8_t NRF24_IsRateAnglePidReceived(void)
     return g_rate_angle_pid_received;
 }
 
-uint8_t sending = 0;
+volatile uint8_t sending = 0;
 uint16_t sequence = 0;
 
 #define RF24_TX_STUCK_TIMEOUT_MS   500U

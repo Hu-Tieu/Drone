@@ -1011,6 +1011,7 @@ uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode)
     {
         return 0U;
     }
+    __DMB();
 
     s = &g_sample_queue[tail];
     dst->t_cyc = s->data.t_cyc;

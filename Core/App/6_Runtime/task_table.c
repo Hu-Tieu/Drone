@@ -63,7 +63,7 @@ uint8_t Scheduler_GetImuGapCount(void)
 #endif
 
 static uint8_t pid_active_last_tick = 0U;
-static uint32_t gyro_read_tick = 0U;
+static volatile uint32_t gyro_read_tick = 0U;
 static uint32_t gyro_pipeline_count = 0U;
 
 void TaskTable_ResetPipeline(void)
