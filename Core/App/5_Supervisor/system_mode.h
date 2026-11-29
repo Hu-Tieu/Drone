@@ -18,7 +18,6 @@ typedef struct {
     uint8_t enable_angle;
     uint8_t enable_velocity;
     uint8_t enable_position;
-    uint8_t enable_motor_output;
 } ModeConfig_t;
 
 extern const ModeConfig_t mode_table[];

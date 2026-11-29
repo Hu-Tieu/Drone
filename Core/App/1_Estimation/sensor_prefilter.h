@@ -3,7 +3,6 @@
 
 #include "flight_types.h"
 #include "Lib/lowpass_filter.h"
-#include "1_Estimation/attitude_estimator.h"
 
 typedef struct {
     FirstOrderLPF_t ax;
@@ -41,10 +40,10 @@ typedef struct {
 /* ============================================================
  * Loc thong thap tung cam bien, ghi ket qua vao DroneState_t
  * ============================================================ */
-void Prefilter_Gyro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator,GyroLPF_t *gyro_lpf);
-void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, AccelLPF_t *accel_lpf);
-void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, MagLPF_t *mag_lpf);
-void Prefilter_Baro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, FirstOrderLPF_t *baro_lpf);
+void Prefilter_Gyro(DroneSensor_t *sensor,DroneState_t *state, GyroLPF_t *gyro_lpf);
+void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AccelLPF_t *accel_lpf);
+void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, MagLPF_t *mag_lpf);
+void Prefilter_Baro(DroneSensor_t *sensor,DroneState_t *state, FirstOrderLPF_t *baro_lpf);
 
 void Prefilter_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode);
 float Prefilter_GetTempC(void);

@@ -40,15 +40,9 @@
 
 uint8_t _I2CBuffer[256];
 
-static volatile uint8_t vl53lx_dma_rx_active = 0U;
-static volatile uint8_t vl53lx_dma_rx_done = 0U;
-static volatile uint8_t vl53lx_dma_rx_error = 0U;
 
 /* Private functions prototypes */
 static VL53LX_Error VL53LX_Delay(VL53LX_DEV Dev, uint32_t Delay);
-
-/* TOF_TIMING_DEBUG: tong so chu ky CPU nam trong I2C blocking (go bo sau khi do). */
-volatile uint32_t vl53lx_dbg_i2c_cyc = 0U;
 
 /* ---- Ghi I2C bang DMA (khong chan CPU) ----
  * Dung cho khoi cau hinh 68 byte cua init_and_start_range moi khung do.
@@ -126,19 +120,13 @@ VL53LX_Error VL53LX_WriteMulti_DMA(VL53LX_DEV Dev, uint16_t index, uint8_t *pdat
 }
 
 int _I2CWrite(VL53LX_DEV Dev, uint8_t *pdata, uint32_t count) {
-	const uint32_t c0 = DWT->CYCCNT;
 	VL53LX_I2cWaitIdle();
-	int r = Dev->IO.WriteReg(Dev->IO.Address, pdata, count);
-	vl53lx_dbg_i2c_cyc += DWT->CYCCNT - c0;
-	return r;
+	return Dev->IO.WriteReg(Dev->IO.Address, pdata, count);
 }
 
 int _I2CRead(VL53LX_DEV Dev, uint8_t *pdata, uint32_t count) {
-	const uint32_t c0 = DWT->CYCCNT;
 	VL53LX_I2cWaitIdle();
-	int r = Dev->IO.ReadReg(Dev->IO.Address, pdata, count);
-	vl53lx_dbg_i2c_cyc += DWT->CYCCNT - c0;
-	return r;
+	return Dev->IO.ReadReg(Dev->IO.Address, pdata, count);
 }
 
 VL53LX_Error VL53LX_WriteMulti(VL53LX_DEV Dev, uint16_t index, uint8_t *pdata, uint32_t count) {
@@ -178,66 +166,6 @@ VL53LX_Error VL53LX_ReadMulti(VL53LX_DEV Dev, uint16_t index, uint8_t *pdata, ui
 done:
     VL53LX_PutI2cBus();
     return Status;
-}
-
-VL53LX_Error VL53LX_ReadMulti_DMA(VL53LX_DEV Dev, uint16_t index, uint8_t *pdata, uint32_t count) {
-    int32_t status_int;
-
-    if ((Dev == NULL) || (pdata == NULL) || (count == 0U)) {
-        return VL53LX_ERROR_INVALID_PARAMS;
-    }
-
-    /* Phase 1: start DMA transfer and return immediately. */
-    if (vl53lx_dma_rx_active == 0U) {
-        _I2CBuffer[0] = index >> 8;
-        _I2CBuffer[1] = index & 0xFF;
-
-        VL53LX_GetI2cBus();
-        status_int = _I2CWrite(Dev, _I2CBuffer, 2);
-        if (status_int != 0) {
-            VL53LX_PutI2cBus();
-            return VL53LX_ERROR_CONTROL_INTERFACE;
-        }
-
-        vl53lx_dma_rx_done = 0U;
-        vl53lx_dma_rx_error = 0U;
-        vl53lx_dma_rx_active = 1U;
-
-        if (HAL_FMPI2C_Master_Receive_DMA(&hfmpi2c1, Dev->IO.Address, pdata, (uint16_t)count) != HAL_OK) {
-            vl53lx_dma_rx_active = 0U;
-            VL53LX_PutI2cBus();
-            return VL53LX_ERROR_CONTROL_INTERFACE;
-        }
-
-        return VL53LX_ERROR_TIME_OUT;
-    }
-
-    /* Phase 2: poll completion state set by callbacks. */
-    if (vl53lx_dma_rx_error != 0U) {
-        vl53lx_dma_rx_active = 0U;
-        vl53lx_dma_rx_done = 0U;
-        vl53lx_dma_rx_error = 0U;
-        VL53LX_PutI2cBus();
-        return VL53LX_ERROR_CONTROL_INTERFACE;
-    }
-
-    if (vl53lx_dma_rx_done == 0U) {
-        return VL53LX_ERROR_TIME_OUT;
-    }
-
-    vl53lx_dma_rx_active = 0U;
-    vl53lx_dma_rx_done = 0U;
-    vl53lx_dma_rx_error = 0U;
-    VL53LX_PutI2cBus();
-    return VL53LX_ERROR_NONE;
-}
-
-void HAL_FMPI2C_MasterRxCpltCallback(FMPI2C_HandleTypeDef *hfmpi2c)
-{
-    if ((hfmpi2c != NULL) && (hfmpi2c->Instance == FMPI2C1))
-    {
-        vl53lx_dma_rx_done = 1U;
-    }
 }
 
 VL53LX_Error VL53LX_WrByte(VL53LX_DEV Dev, uint16_t index, uint8_t data) {

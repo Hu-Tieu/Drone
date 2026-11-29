@@ -14,17 +14,15 @@ void FlightSystem_Init(ControlSystem_t *sys)
     AttitudeEstimator_t *est   = &sys->estimator;
     AngleController_t   *actrl = &sys->angle_ctrl;
     RateController_t    *rctrl = &sys->rate_ctrl;
-    FeedForward_t       *ff    = &sys->feedforward;
     ControlSignals_t    *sig   = &sys->signals;
-    Inertia_t           *J     = &sys->inertia;
 
     /* ============================================================
      *                     1. ESTIMATOR LAYER
      * ============================================================ */
-    const float gyro_dt    = 1.0f/800.0f;
-    const float accele_dt  = 1.0f/200.0f;
-    const float mag_dt     = 1.0f/25.0f;
-    const float baro_dt    = 1.0f/50.0f;
+    const float gyro_dt    = 1.0f / (float)GYRO_UPDATE_HZ;
+    const float accele_dt  = 1.0f / (float)ACCEL_UPDATE_HZ;
+    const float mag_dt     = 1.0f / (float)MAG_UPDATE_HZ;
+    const float baro_dt    = 1.0f / (float)BARO_UPDATE_HZ;
     const FilterTuning_t *ft = FilterParams_Get();
 
     CF_Init(&est->phi,   ft->cf_alpha_ground, gyro_dt);
@@ -66,16 +64,10 @@ void FlightSystem_Init(ControlSystem_t *sys)
     /* ============================================================
      *           4. INERTIA MODEL (Physical parameters)
      * ============================================================ */
-    J->Jx = Jxx;
-    J->Jy = Jyy;
-    J->Jz = Jzz;
 
     /* ============================================================
      *                   5. FEEDFORWARD TORQUE
      * ============================================================ */
-    ff->tau_x = 0.0f;
-    ff->tau_y = 0.0f;
-    ff->tau_z = 0.0f;
 
     /* ============================================================
      *                 6. CONTROL PIPELINE RESET

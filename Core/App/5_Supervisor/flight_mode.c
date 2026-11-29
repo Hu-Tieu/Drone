@@ -11,29 +11,25 @@ const ModeConfig_t mode_table[] = {
         .enable_rate = 0,
         .enable_angle = 0,
         .enable_velocity = 0,
-        .enable_position = 0,
-        .enable_motor_output = 0
+        .enable_position = 0
     },
     [SYSTEM_MODE_FLIGHT] = {
         .enable_rate = 1,
         .enable_angle = 1,
         .enable_velocity = 1,
-        .enable_position = 1,
-        .enable_motor_output = 1
+        .enable_position = 1
     },
     [SYSTEM_MODE_IDLE] = {
         .enable_rate = 1,
         .enable_angle = 1,
         .enable_velocity = 0,
-        .enable_position = 0,
-        .enable_motor_output = 1
+        .enable_position = 0
     },
     [SYSTEM_MODE_TEST] = {
         .enable_rate = 0,
         .enable_angle = 0,
         .enable_velocity = 0,
-        .enable_position = 0,
-        .enable_motor_output = 1
+        .enable_position = 0
     }
 };
 

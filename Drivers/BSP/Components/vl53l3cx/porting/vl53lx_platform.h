@@ -99,12 +99,6 @@ VL53LX_Error VL53LX_ReadMulti(
 		uint8_t      *pdata,
 		uint32_t      count);
 
-VL53LX_Error VL53LX_ReadMulti_DMA(
-		VL53LX_DEV    Dev,
-		uint16_t      index,
-		uint8_t      *pdata,
-		uint32_t      count);
-
 /* Ghi khong chan CPU (DMA). Tra ve ngay; lenh I2C ke tiep tu cho xong. */
 VL53LX_Error VL53LX_WriteMulti_DMA(
 		VL53LX_DEV    Dev,

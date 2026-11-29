@@ -63,7 +63,7 @@ uint8_t Prefilter_TempCompReady(void)
     return g_tcomp_valid;
 }
 
-void Prefilter_Gyro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator,GyroLPF_t *gyro_lpf)
+void Prefilter_Gyro(DroneSensor_t *sensor,DroneState_t *state, GyroLPF_t *gyro_lpf)
 {
     /* ============================================================
      *                        1. RAW GYRO
@@ -85,7 +85,7 @@ void Prefilter_Gyro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator
     state->omega_body.z = gz_f - state->rate_offset.z;
 }
 
-void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, AccelLPF_t *accel_lpf)
+void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AccelLPF_t *accel_lpf)
 {
     /* ============================================================
      *                        1. RAW ACCEL
@@ -108,7 +108,7 @@ void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimato
     state->gravity_est = (sensor->imu.g_est > 0.1f) ? sensor->imu.g_est : GRAVITY;
 }
 
-void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, MagLPF_t *mag_lpf)
+void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, MagLPF_t *mag_lpf)
 {
     /* ============================================================
      *                         1. RAW MAG
@@ -129,7 +129,7 @@ void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_
     state->mag.y = my;
     state->mag.z = mz;
 }
-void Prefilter_Baro(DroneSensor_t *sensor,DroneState_t *state, AttitudeEstimator_t *estimator, FirstOrderLPF_t *baro_lpf)
+void Prefilter_Baro(DroneSensor_t *sensor,DroneState_t *state, FirstOrderLPF_t *baro_lpf)
 {
     static uint16_t s_last_seq = 0U;
     if (sensor->baro.seq == s_last_seq)

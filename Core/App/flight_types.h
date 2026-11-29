@@ -73,22 +73,6 @@ typedef struct {
     float br;
 } MotorCommand_t;
 
-typedef struct {
-    float tau_x;
-    float tau_y;
-    float tau_z;
-} FeedForward_t;
-
-/* ============================================================
- *                          INERTIA
- * ============================================================ */
-
-typedef struct {
-    float Jx;
-    float Jy;
-    float Jz;
-} Inertia_t;
-
 /* ============================================================
  *                  CONTROL SIGNAL PIPELINE
  * ============================================================ */

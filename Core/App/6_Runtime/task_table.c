@@ -110,7 +110,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      *                       GYRO LPF 800Hz
      * ============================================================ */
 
-     Prefilter_Gyro(&sys->sensor, &sys->state, &sys->estimator, &sys->gyro_lpf);
+     Prefilter_Gyro(&sys->sensor, &sys->state, &sys->gyro_lpf);
      {
          const float dx = sys->sensor.imu.gx - (sys->state.omega_body.x + sys->state.rate_offset.x);
          const float dy = sys->sensor.imu.gy - (sys->state.omega_body.y + sys->state.rate_offset.y);
@@ -213,7 +213,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (imu_mode >= 1U) {
         sys->state.dt_accel = loop_clock_dt(&clk_accel, t_sample, 1.0f / (float)ACCEL_UPDATE_HZ);
 
-        Prefilter_Accel(&sys->sensor, &sys->state,&sys->estimator, &sys->accel_lpf);
+        Prefilter_Accel(&sys->sensor, &sys->state, &sys->accel_lpf);
         {
             const float dx = sys->sensor.imu.ax - (sys->state.accel_body.x + sys->state.accel_offset.x);
             const float dy = sys->sensor.imu.ay - (sys->state.accel_body.y + sys->state.accel_offset.y);
@@ -268,14 +268,14 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
         Read_Barometer(&sys->sensor.baro);
-        Prefilter_Baro(&sys->sensor, &sys->state, &sys->estimator, &sys->baro_lpf);
+        Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);
     }
      /* ============================================================
       *                        MAG LPF 25Hz
       * ============================================================ */
     if (imu_mode == 2U)
     {
-        Prefilter_Mag(&sys->sensor, &sys->state,&sys->estimator, &sys->mag_lpf);
+        Prefilter_Mag(&sys->sensor, &sys->state, &sys->mag_lpf);
         Attitude_Update(&sys->state, &sys->estimator, MAG_ANGLE);
     }
     /* ============================================================

@@ -4,9 +4,6 @@
 
 volatile flag_t g_flag;
 
-volatile uint32_t g_phase_angle_us = 10U;
-volatile uint32_t g_phase_velocity_us = 1250U;
-volatile uint32_t g_phase_position_us = 2500U;
 volatile uint32_t g_phase_lower_us = 3750U;
 
 #define FLAG_INDEX_COUNT              (32U)

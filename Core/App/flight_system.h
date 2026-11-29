@@ -71,8 +71,6 @@ struct ControlSystem_t {
     VelocityController_t velocity_ctrl;
     PositionController_t position_ctrl;
 
-    Inertia_t inertia;
-    FeedForward_t feedforward;
 
     /* ============================================================
      *                      Control signals
