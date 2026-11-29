@@ -7,17 +7,13 @@ static UART_HandleTypeDef *gps_huart = NULL;
 
 static uint8_t gps_rx_buf[GPS_RX_BUFFER_SIZE];
 
-/* Vi tri DMA da ghi toi (0..SIZE-1), cap nhat trong RxEvent. */
 static volatile uint16_t rx_dma_pos = 0U;
-/* Vi tri GPS_Read() da doc toi. */
 static uint16_t rx_read_pos = 0U;
-/* Dem tong byte ghi / doc (32 bit, tran so tu xu ly bang phep tru) de phat hien ghi de. */
 static volatile uint32_t rx_total_written = 0U;
 static uint32_t rx_total_read = 0U;
 
 static GPS_Stats_t stats;
 
-/* Parser UBX (state machine, nhan tung byte) */
 typedef enum {
     UBX_ST_SYNC1 = 0,
     UBX_ST_SYNC2,
@@ -39,7 +35,9 @@ static uint8_t ubx_rx_ck_a = 0U;
 
 static void ubx_handle_frame(const GPS_UbxFrame_t *f);
 
-/* ================= RX ================= */
+/* ============================================================
+ *                             RX
+ * ============================================================ */
 
 static HAL_StatusTypeDef gps_start_rx(void)
 {
@@ -83,13 +81,11 @@ HAL_StatusTypeDef GPS_SetBaud(uint32_t baud)
         return HAL_ERROR;
 
     stats.baud = baud;
-    ubx_state = UBX_ST_SYNC1;   /* bo khung dang parse do o baud cu */
+    ubx_state = UBX_ST_SYNC1;
 
     return gps_start_rx();
 }
 
-/* Goi tu ngat: IDLE line, half transfer, transfer complete.
- * Size = vi tri DMA hien tai trong buffer (circular: 1..SIZE). */
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
     if ((gps_huart == NULL) || (huart != gps_huart))
@@ -107,13 +103,10 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
     if (n != 0U)
     {
         stats.last_rx_tick = HAL_GetTick();
-        /* bao main loop co byte moi -> handle_gps -> GPS_Process() */
         Scheduler_SetFlagFromISR(FLAG_GPS);
     }
 }
 
-/* Loi UART o che do DMA (overrun...) -> HAL da dung RX, khoi dong lai.
- * Chi xu ly USART1; UART5 (iBUS) khong dung callback nay. */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if ((gps_huart == NULL) || (huart != gps_huart))
@@ -152,7 +145,6 @@ uint16_t GPS_Read(uint8_t *dst, uint16_t max)
 
     uint32_t pending = written - rx_total_read;
 
-    /* DMA da quay qua vong cho chua doc -> mat du lieu cu, nhay toi vi tri moi nhat */
     if (pending > GPS_RX_BUFFER_SIZE)
     {
         stats.rx_overflow += pending - GPS_RX_BUFFER_SIZE;
@@ -173,7 +165,9 @@ uint16_t GPS_Read(uint8_t *dst, uint16_t max)
     return count;
 }
 
-/* ================= TX ================= */
+/* ============================================================
+ *                             TX
+ * ============================================================ */
 
 HAL_StatusTypeDef GPS_Send(const uint8_t *data, uint16_t len)
 {
@@ -191,7 +185,9 @@ const GPS_Stats_t *GPS_GetStats(void)
     return &stats;
 }
 
-/* ================= UBX PARSER ================= */
+/* ============================================================
+ *                         UBX PARSER
+ * ============================================================ */
 
 static inline void ubx_ck_add(uint8_t b)
 {
@@ -199,7 +195,6 @@ static inline void ubx_ck_add(uint8_t b)
     ubx_ck_b = (uint8_t)(ubx_ck_b + ubx_ck_a);
 }
 
-/* Tra ve 1 khi ubx_rx vua nhan du 1 khung dung checksum. */
 static uint8_t ubx_parse_byte(uint8_t b)
 {
     switch (ubx_state)
@@ -218,7 +213,6 @@ static uint8_t ubx_parse_byte(uint8_t b)
         }
         else
         {
-            /* B5 B5 62: byte nay co the la SYNC1 moi */
             ubx_state = (b == UBX_SYNC1) ? UBX_ST_SYNC2 : UBX_ST_SYNC1;
         }
         break;
@@ -285,7 +279,9 @@ static uint8_t ubx_parse_byte(uint8_t b)
     return 0U;
 }
 
-/* ================= UBX TX ================= */
+/* ============================================================
+ *                           UBX TX
+ * ============================================================ */
 
 static HAL_StatusTypeDef ubx_send(uint8_t cls, uint8_t id, const uint8_t *payload, uint16_t len)
 {
@@ -316,7 +312,6 @@ static HAL_StatusTypeDef ubx_send(uint8_t cls, uint8_t id, const uint8_t *payloa
     return GPS_Send(frame, (uint16_t)(len + 8U));
 }
 
-/* CFG-VALSET payload: version(0) | layers | reserved[2] | (key U4 LE + value)... */
 typedef struct {
     uint8_t  buf[UBX_MAX_PAYLOAD];
     uint16_t len;
@@ -324,14 +319,13 @@ typedef struct {
 
 static void valset_begin(ValsetMsg_t *m, uint8_t layers)
 {
-    m->buf[0] = 0x00U;    /* version */
+    m->buf[0] = 0x00U;
     m->buf[1] = layers;
     m->buf[2] = 0x00U;
     m->buf[3] = 0x00U;
     m->len = 4U;
 }
 
-/* size = so byte cua value (1, 2, 4) theo kieu cua key trong tai lieu */
 static void valset_add(ValsetMsg_t *m, uint32_t key, uint32_t value, uint8_t size)
 {
     if ((uint16_t)(m->len + 4U + size) > UBX_MAX_PAYLOAD)
@@ -342,17 +336,17 @@ static void valset_add(ValsetMsg_t *m, uint32_t key, uint32_t value, uint8_t siz
         m->buf[m->len++] = (uint8_t)(value >> (8U * i));
 }
 
-/* ================= ACK ================= */
+/* ============================================================
+ *                            ACK
+ * ============================================================ */
 
 static volatile GPS_AckResult_t ack_result = GPS_ACK_NONE;
 static uint8_t ack_wait_cls = 0U;
 static uint8_t ack_wait_id = 0U;
 
-/* NULL luc init (chi dem), tro vao sys->sensor.gps khi GPS_Process() chay */
 static GPS_Data_t *pvt_target = NULL;
 static uint8_t pvt_new = 0U;
 
-/* Doc so nguyen little-endian tu payload */
 static inline uint16_t rd_u16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
 static inline uint32_t rd_u32(const uint8_t *p)
 {
@@ -381,7 +375,6 @@ static void nav_pvt_decode(const uint8_t *p, GPS_Data_t *d)
     d->update_count++;
 }
 
-/* R4 little-endian (IEEE754) -> float. STM32 cung little-endian. */
 static inline float rd_f32(const uint8_t *p)
 {
     uint32_t u = rd_u32(p);
@@ -436,10 +429,6 @@ static void ubx_handle_frame(const GPS_UbxFrame_t *f)
     }
 }
 
-/* Doc + parse trong toi da timeout_ms. Dung som khi:
- *   - wait_pvt = 0: co ACK/NAK cho (ack_wait_cls, ack_wait_id)
- *   - wait_pvt = 1: nhan duoc 1 khung NAV-PVT
- * Blocking, chi dung luc init. Tra ve 1 neu dat dieu kien. */
 static uint8_t ubx_pump(uint32_t timeout_ms, uint8_t wait_pvt)
 {
     uint8_t chunk[64];
@@ -487,7 +476,9 @@ static GPS_AckResult_t ubx_valset_send_wait(const ValsetMsg_t *m)
     return GPS_ACK_NONE;
 }
 
-/* ================= RUNTIME ================= */
+/* ============================================================
+ *                          RUNTIME
+ * ============================================================ */
 
 uint8_t GPS_Process(GPS_Data_t *out)
 {
@@ -511,9 +502,10 @@ uint8_t GPS_Process(GPS_Data_t *out)
     return pvt_new;
 }
 
-/* ================= CONFIG ================= */
+/* ============================================================
+ *                           CONFIG
+ * ============================================================ */
 
-/* Cau hinh receiver hien tai (init dung gia tri nay, PC doi qua GPS_RequestConfig) */
 static GPS_RxConfig_t rx_cfg = {
     .meas_period_ms = GPS_MEAS_PERIOD_MS,
     .dynmodel       = GPS_DYNMODEL,
@@ -522,7 +514,6 @@ static GPS_RxConfig_t rx_cfg = {
     .gnss_mask      = GPS_GNSS_DEFAULT,
 };
 
-/* Lenh cau hinh chinh (RAM): chi UBX, tat NMEA, bat NAV-PVT, rate + dynmodel. */
 static GPS_AckResult_t gps_send_main_config(void)
 {
     ValsetMsg_t m;
@@ -536,9 +527,6 @@ static GPS_AckResult_t gps_send_main_config(void)
     return ubx_valset_send_wait(&m);
 }
 
-/* Doi baud GPS sang GPS_TARGET_BAUD roi STM32 doi theo.
- * GPS doi baud ngay sau lenh nen ACK co the bi mat -> khong cho ACK,
- * kiem tra bang cach nhan duoc NAV-PVT o baud moi. */
 static void gps_switch_baud(void)
 {
     ValsetMsg_t m;
@@ -547,16 +535,10 @@ static void gps_switch_baud(void)
     valset_add(&m, CFG_UART1_BAUDRATE, GPS_TARGET_BAUD, 4U);
     (void)ubx_send(UBX_CLASS_CFG, UBX_ID_CFG_VALSET, m.buf, m.len);
 
-    HAL_Delay(20U);   /* cho GPS xu ly lenh + doi UART */
+    HAL_Delay(20U);
     (void)GPS_SetBaud(GPS_TARGET_BAUD);
 }
 
-/* BUOC 3:
- *   1. Thu o 38400 (GPS vua cap nguon). ACK -> gui doi baud -> GPS_TARGET_BAUD.
- *   2. Khong ACK -> co the GPS van con cau hinh cu (chi reset STM32,
- *      GPS khong mat nguon) -> thu o GPS_TARGET_BAUD.
- *   3. Van khong ACK -> thu GPS_LEGACY_BAUD (firmware cu), ACK -> doi len TARGET.
- *   4. Xac nhan: nhan duoc NAV-PVT o GPS_TARGET_BAUD. */
 static HAL_StatusTypeDef gps_configure(void)
 {
     GPS_AckResult_t r;
@@ -596,14 +578,12 @@ static HAL_StatusTypeDef gps_configure(void)
         return HAL_ERROR;
     }
 
-    /* 10 Hz -> 1 khung moi 100 ms; cho rong 1 s */
     if (ubx_pump(1000U, 1U) == 0U)
     {
         stats.init_result = GPS_INIT_NO_PVT;
         return HAL_ERROR;
     }
 
-    /* NAV-COV: VALSET rieng, khong bat buoc -> NAK/timeout khong lam init that bai */
     {
         ValsetMsg_t m;
         valset_begin(&m, UBX_LAYER_RAM);
@@ -615,9 +595,9 @@ static HAL_StatusTypeDef gps_configure(void)
     return HAL_OK;
 }
 
-/* ================= CAU HINH LUC CHAY (lenh 'GC') =================
- * Khong blocking cho ACK: gui VALSET, GPS_Process() parse ACK/NAK vao ack_result,
- * GPS_ServiceConfig() (10 Hz) kiem tra ket qua / gui lai / sang buoc tiep. */
+/* ============================================================
+ *               CAU HINH LUC CHAY (lenh 'GC')
+ * ============================================================ */
 
 typedef enum {
     CFG_STEP_NONE = 0,
@@ -626,13 +606,11 @@ typedef enum {
 } CfgStep_t;
 
 static CfgStep_t cfg_step = CFG_STEP_NONE;
-static uint8_t  cfg_sent = 0U;          /* da gui buoc hien tai, dang cho ACK */
+static uint8_t  cfg_sent = 0U;
 static uint8_t  cfg_tries = 0U;
 static uint32_t cfg_sent_tick = 0U;
 static GPS_CfgStatus_t cfg_status = GPS_CFG_IDLE;
 static uint8_t  cfg_count = 0U;
-/* Mask he ve tinh GPS dang dung. Luc boot chua biet (GPS co the giu mask cu
- * neu chi reset STM32) -> lan cau hinh dau tien luon gui lenh signal. */
 static uint8_t  gnss_mask_known = 0U;
 static uint8_t  gnss_mask_applied = 0U;
 
@@ -700,7 +678,6 @@ uint8_t GPS_ConfigIsValid(const GPS_RxConfig_t *cfg)
     if ((cfg->meas_period_ms < GPS_MEAS_PERIOD_MIN_MS) ||
         (cfg->meas_period_ms > GPS_MEAS_PERIOD_MAX_MS))
         return 0U;
-    /* dynmodel: 0 portable, 2 stationary .. 8 airborne <4g (GPS tu NAK neu khong ho tro) */
     if ((cfg->dynmodel == 1U) || (cfg->dynmodel > 12U))
         return 0U;
     if ((cfg->min_elev_deg < -90) || (cfg->min_elev_deg > 90))
@@ -708,7 +685,7 @@ uint8_t GPS_ConfigIsValid(const GPS_RxConfig_t *cfg)
     if (cfg->min_cno_dbhz > 60U)
         return 0U;
     if (((cfg->gnss_mask & GPS_GNSS_GPS) == 0U) || ((cfg->gnss_mask & ~GPS_GNSS_ALL) != 0U))
-        return 0U;   /* M10 bat buoc co GPS */
+        return 0U;
     return 1U;
 }
 
@@ -734,7 +711,7 @@ void GPS_ServiceConfig(uint8_t allow_send)
             if ((cfg_step == CFG_STEP_MAIN) &&
                 ((gnss_mask_known == 0U) || (gnss_mask_applied != rx_cfg.gnss_mask)))
             {
-                cfg_enter_step(CFG_STEP_SIGNAL);   /* gui ngay ben duoi */
+                cfg_enter_step(CFG_STEP_SIGNAL);
             }
             else
             {
@@ -749,7 +726,7 @@ void GPS_ServiceConfig(uint8_t allow_send)
         }
         else if ((HAL_GetTick() - cfg_sent_tick) < GPS_CFG_ACK_TIMEOUT_MS)
         {
-            return;   /* van dang cho ACK */
+            return;
         }
         else if (cfg_tries >= GPS_CFG_MAX_TRIES)
         {
@@ -758,7 +735,7 @@ void GPS_ServiceConfig(uint8_t allow_send)
         }
         else
         {
-            cfg_sent = 0U;   /* het thoi gian -> gui lai */
+            cfg_sent = 0U;
         }
     }
 
@@ -767,7 +744,7 @@ void GPS_ServiceConfig(uint8_t allow_send)
     ack_result = GPS_ACK_NONE;
     cfg_tries++;
     cfg_sent_tick = HAL_GetTick();
-    cfg_sent = 1U;   /* gui loi (TX timeout) cung tinh 1 lan thu, het han se gui lai */
+    cfg_sent = 1U;
     if (cfg_step == CFG_STEP_MAIN)
         (void)cfg_send_main();
     else

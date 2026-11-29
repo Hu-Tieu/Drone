@@ -13,10 +13,7 @@ static ControlSystem_t *g_rf24_sys = NULL;
 static PidRxAssembler_t g_pid_rx = {0};
 static uint8_t g_last_pid_code = 0;
 static uint16_t g_last_pid_seq16 = 0;
-/* 1 = da nhan PID Rate+Angle tu PC tu khi MCU khoi dong. Nam ngoai sys nen giu qua
- * reset sensor (PID cung duoc giu qua reset sensor trong main.c), mat khi MCU reset. */
 static uint8_t g_rate_angle_pid_received = 0U;
-/* So lan gui telemetry that bai (het so lan gui lai, MAX_RT) tu khi khoi dong */
 static uint16_t g_rf_max_rt_count = 0U;
 
 static uint16_t u32_to_u16_sat(uint32_t v)
@@ -40,7 +37,6 @@ uint8_t sending = 0;
 uint16_t sequence = 0;
 
 #define RF24_TX_STUCK_TIMEOUT_MS   500U
-/* ESP32 cat lenh 42 byte thanh 2 ACK payload: 32 + 10 byte (PID_CHUNK0/1_SIZE) */
 #define RF24_CMD_CHUNK0_LEN        32U
 #define RF24_CMD_CHUNK1_LEN        10U
 _Static_assert(RF24_CMD_CHUNK0_LEN + RF24_CMD_CHUNK1_LEN == sizeof(RxPidRateAngle_t),
@@ -53,9 +49,9 @@ uint8_t readReg(uint8_t reg);
 
 static uint32_t g_rf24_tx_started_at_ms = 0U;
 
-/* =========================================================
-   SPI TRANSFER
-   ========================================================= */
+/* ============================================================
+ *                        SPI TRANSFER
+ * ============================================================ */
 
 static uint8_t spi(uint8_t data)
 {
@@ -66,9 +62,9 @@ static uint8_t spi(uint8_t data)
     return rx;
 }
 
-/* =========================================================
-   REGISTER WRITE
-   ========================================================= */
+/* ============================================================
+ *                       REGISTER WRITE
+ * ============================================================ */
 uint8_t readReg(uint8_t reg)
 {
     uint8_t tx[2];
@@ -106,9 +102,9 @@ static void writeBuf(uint8_t reg,uint8_t *buf,uint8_t len)
     RF24_CSN_HIGH();
 }
 
-/* =========================================================
-   PAYLOAD
-   ========================================================= */
+/* ============================================================
+ *                          PAYLOAD
+ * ============================================================ */
 static void readPayload(uint8_t *buf,uint8_t len)
 {
     RF24_CSN_LOW();
@@ -167,9 +163,9 @@ uint8_t readPayloadWidth()
 
     return w;
 }
-/* =========================================================
-   INIT
-   ========================================================= */
+/* ============================================================
+ *                            INIT
+ * ============================================================ */
 
 void NRF24_Init(void)
 {
@@ -177,9 +173,8 @@ void NRF24_Init(void)
     flushTX();
     flushRX();
     writeReg(REG_STATUS,0x70);
-    writeReg(REG_CONFIG,0x00); // power down
+    writeReg(REG_CONFIG,0x00);
     HAL_Delay(5);
-
 
     writeCmd(0x50,0x73);
 
@@ -189,8 +184,6 @@ void NRF24_Init(void)
 
     writeBuf(REG_TX_ADDR,addr,5);
     writeBuf(REG_RX_ADDR_P0,addr,5);
-    
-    /* bật auto ack */
 
     writeReg(REG_EN_AA,0x01);
 
@@ -200,38 +193,29 @@ void NRF24_Init(void)
 
     writeReg(REG_RF_CH,0);
 
-    writeReg(REG_RF_SETUP,0x0E);  
+    writeReg(REG_RF_SETUP,0x0E);
 
     writeReg(REG_RX_PW_P0,32);
 
-    /* auto retry */
-
-    writeReg(REG_SETUP_RETR,0xff);           // SETUP_RETR
+    writeReg(REG_SETUP_RETR,0xff);
 
     writeReg(REG_STATUS,0x70);
 
-    writeReg(REG_CONFIG,0x0E);     // PWR_UP + CRC + TX
+    writeReg(REG_CONFIG,0x0E);
 
     HAL_Delay(5);
 
     flushTX();
-
 }
 static void pidAssemblerReset(void);
 
-/* Dua link ve trang thai sach sau RESET ALL (lenh reset den tu chinh ACK
- * payload cua burst dang gui). Reset sensor chay blocking ~1-2 s voi TIM6 tat:
- *  - burst TX dang do (sending = 1, CE = 1) va RX FIFO con ACK payload cu,
- *  - co IRQ trong g_flag bi xoa -> chan IRQ nRF ket o muc LOW, EXTI suon
- *    xuong khong bao gio kich lai.
- * Xoa het: CE low, flush TX/RX, clear STATUS (nha chan IRQ), bo ghep lenh. */
 void NRF24_ResetLink(void)
 {
     RF24_CE_LOW();
     flushTX();
     flushRX();
     writeReg(REG_STATUS, STATUS_RX_DR | STATUS_TX_DS | STATUS_MAX_RT);
-    writeReg(REG_CONFIG, 0x0E);   /* PWR_UP + CRC + PTX, phong khi bi mat */
+    writeReg(REG_CONFIG, 0x0E);
     sending = 0U;
     g_rf24_tx_started_at_ms = HAL_GetTick();
     pidAssemblerReset();
@@ -244,10 +228,9 @@ void delay_us(uint32_t us)
 
     while ((DWT->CYCCNT - start) < ticks);
 }
-/* =========================================================
-   SEND
-   ========================================================= */
-
+/* ============================================================
+ *                            SEND
+ * ============================================================ */
 
 static int16_t f32_to_i16(float v, float scale)
 {
@@ -303,9 +286,6 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return false;
         }
 
-        /* Offset accel di chung ID/kich thuoc goi reset (ESP32 chi chuyen
-         * goi 42 byte co ID 0x1001/0x1002/0x3001), phan biet bang magic.
-         * values[1..3] = offset X/Y/Z [m/s^2] * ACCEL_OFFSET_RX_SCALE */
         if (pkt.values[0] == (int16_t)RX_ACCEL_OFFSET_MAGIC)
         {
             float offset[3];
@@ -342,8 +322,6 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
 
         if (pkt.values[0] == (int16_t)RX_FILTER_TUNING_MAGIC)
         {
-            /* Bat dau tu gia tri hien tai: PC cu (khong co marker) giu nguyen
-             * phan uoc luong goc */
             FilterTuning_t tuning = *FilterParams_Get();
             if ((uint16_t)pkt.values[6] == FILTER_EXT_MARKER)
             {
@@ -370,7 +348,6 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             tuning.accel_cutoff_hz = (float)pkt.values[2] / FILTER_CUTOFF_RX_SCALE;
             tuning.cf_alpha_ground = 1.0f - (float)(uint16_t)pkt.values[3] / FILTER_ALPHA_RX_SCALE;
             tuning.cf_alpha_flight = 1.0f - (float)(uint16_t)pkt.values[4] / FILTER_ALPHA_RX_SCALE;
-            /* PC cu khong gui values[5] (= 0) -> mac dinh chi gyro khi bay */
             tuning.accel_in_flight =
                 ((((uint16_t)pkt.values[5]) & FILTER_FLAG_ACCEL_IN_FLIGHT) != 0U) ? 1U : 0U;
             (void)FilterParams_Set(sys, &tuning);
@@ -387,7 +364,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             memcpy(&kf, &bits, sizeof(kf));
             if (!Mixer_SetKF(kf))
             {
-                return false;   /* ngoai gioi han -> khong ack, PC se bao timeout */
+                return false;
             }
             g_last_pid_code = KF_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
@@ -399,7 +376,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             if (!Command_SetTorqueFF((float)pkt.values[1] / TORQUE_FF_RX_SCALE,
                                         (float)pkt.values[2] / TORQUE_FF_RX_SCALE))
             {
-                return false;   /* ngoai gioi han -> khong ack */
+                return false;
             }
             g_last_pid_code = TORQUE_FF_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
@@ -412,7 +389,6 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             const uint8_t want_rx = (uint8_t)((flags & GPS_CFG_FLAG_RECEIVER) != 0U);
             GpsNavConfig_t nc;
             GPS_RxConfig_t rc;
-            /* int16 am / qua lon -> ep ve gia tri chac chan bi tu choi khi kiem tra */
             nc.min_sv       = (uint8_t)(((pkt.values[6] >= 0) && (pkt.values[6] <= 255)) ? pkt.values[6] : 0);
             nc.hacc_on_m    = (float)pkt.values[7] / 100.0f;
             nc.hacc_off_m   = (float)pkt.values[8] / 100.0f;
@@ -426,14 +402,13 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
 
             if ((want_rx != 0U) && (FlightMode_Get() != SYSTEM_MODE_SAFETY))
             {
-                g_last_pid_code = GPS_CONFIG_REJECT_ACK_CODE;   /* dang ARM: khong doi gi */
+                g_last_pid_code = GPS_CONFIG_REJECT_ACK_CODE;
                 g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
                 return false;
             }
-            /* Kiem tra receiver truoc -> khong bao gio ap dung 1 nua lenh */
             if ((want_rx != 0U) && (GPS_ConfigIsValid(&rc) == 0U))
             {
-                return false;   /* khong ack -> PC bao timeout */
+                return false;
             }
             if (GpsNav_SetConfig(&nc) == 0U)
             {
@@ -499,13 +474,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
                 return false;
             }
         }
-        /* ACK cho PC (truoc day reset khong co ACK -> PC khong biet drone da
-         * nhan). PC gui lai cung seq toi khi thay ACK: seq da thuc hien roi
-         * thi chi ACK lai, KHONG reset lan nua. g_last_* nam ngoai sys nen
-         * con nguyen sau reset -> telemetry sau reset van mang ACK nay. */
         {
-            /* Chi chong trung trong RESET_DEDUP_MS (PC gui lai trong ~2.4 s):
-             * mo lai app PC thi seq bat dau lai tu 0 -> lenh moi van phai reset. */
             #define RESET_DEDUP_MS 4000U
             static uint8_t have_reset_seq = 0U;
             static uint16_t last_reset_seq16 = 0U;
@@ -742,7 +711,6 @@ static void build_gps(Packet3_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->lat_e7 = g->lat_e7;
     p->lon_e7 = g->lon_e7;
     p->hmsl_mm = g->hmsl_mm;
-    /* Giu nguyen mm/s cua NAV-PVT (khong chia -> khong co vung chet quanh 0) */
     p->vel_n_mm_s = (int16_t)clamp_i32(g->vel_n_mm_s, -32768, 32767);
     p->vel_e_mm_s = (int16_t)clamp_i32(g->vel_e_mm_s, -32768, 32767);
     p->vel_d_mm_s = (int16_t)clamp_i32(g->vel_d_mm_s, -32768, 32767);
@@ -757,10 +725,9 @@ static void build_gps(Packet3_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->update_count = (uint8_t)(g->update_count & 0xFFU);
 }
 
-/* sqrt(phuong sai) [don vi^2] -> sigma [don vi * 1000] (mm hoac mm/s), kep 65534 */
 static uint16_t cov_to_sigma_milli(float var)
 {
-    if (!(var >= 0.0f))          /* am / NaN */
+    if (!(var >= 0.0f))
         return TELEM_GPSD_SIGMA_INVALID;
     const float s = sqrtf(var) * 1000.0f + 0.5f;
     return (s >= 65534.0f) ? 65534U : (uint16_t)s;
@@ -830,18 +797,16 @@ static void build_gps_debug(Packet7_t *p, const ControlSystem_t *sys, uint16_t s
     p->nak_count = (uint8_t)(st->nak_count & 0xFFU);
 }
 
-/* cov_ij / sqrt(var_i var_j) -> int16 * TELEM_GPSCOV_RHO_SCALE, kep [-1, 1] */
 static int16_t cov_to_rho(float cov_ij, float var_i, float var_j)
 {
     const float den = var_i * var_j;
-    if (!(den > 0.0f) || !(cov_ij == cov_ij))      /* <= 0 / NaN */
+    if (!(den > 0.0f) || !(cov_ij == cov_ij))
         return 0;
     float r = cov_ij / sqrtf(den);
     r = (r > 1.0f) ? 1.0f : ((r < -1.0f) ? -1.0f : r);
     return (int16_t)lroundf(r * TELEM_GPSCOV_RHO_SCALE);
 }
 
-/* NAV-COV nua tren [NN NE ND EE ED DD] -> 3 sigma [milli] + 3 rho (NE, ND, ED) */
 static void pack_cov3(const float c[6], uint16_t sig[3], int16_t rho[3])
 {
     sig[0] = cov_to_sigma_milli(c[0]);
@@ -940,7 +905,6 @@ static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->sequence = seq;
     if (sys != NULL)
     {
-        /* euler_offset (= -trim) gui theo deg * TELEM_SCALE (0.001 deg) */
         p->euler_offset_x = f32_to_i16(sys->state.euler_offset.x * rad2deg, TELEM_SCALE);
         p->euler_offset_y = f32_to_i16(sys->state.euler_offset.y * rad2deg, TELEM_SCALE);
     }
@@ -952,7 +916,6 @@ static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->motor_test = PWM_MotorTest_Status();
     p->motor_test_duty = PWM_MotorTest_DutyX1000();
 
-    /* Chan doan: so lieu tu goi Packet5 truoc (cua so ~8 frame) */
     {
         SchedulerDiag_t dg;
         Diag_Snapshot(&dg);
@@ -960,7 +923,7 @@ static void build_config(Packet5_t *p, const ControlSystem_t *sys, uint16_t seq)
         p->imu_dropped = u32_to_u16_sat(imu_queue_stats.dropped);
         p->imu_max_depth = (uint8_t)((imu_queue_stats.max_depth > 255U) ? 255U
                                                                          : imu_queue_stats.max_depth);
-        imu_queue_stats.max_depth = 0U;   /* cua so moi */
+        imu_queue_stats.max_depth = 0U;
         p->loop_max_task = dg.loop_max_task;
         p->loop_max_us = dg.loop_max_us;
         p->tof_read_max_us = dg.tof_read_max_us;
@@ -1020,7 +983,6 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
     build_state(&frame->p1, sys, seq);
     build_control(&frame->p2, sys, seq);
 
-    /* slot 3 xoay vong (seq & 7): 0/4 GPS, 1/5 NAV, 3 GPS-DEBUG, 7 GPS-COV, 2 DEBUG, 6 CONFIG */
     switch (seq & 0x07U)
     {
     case 0U:
@@ -1037,7 +999,6 @@ void NRF24_Send(void)
 {
     if (sending || ((readReg(REG_FIFO_STATUS) & FIFO_RX_EMPTY) == 0U))
     {
-        /* Drain pending RX data even if the radio IRQ was missed or delayed. */
         NRF24_IRQHandler();
     }
 
@@ -1104,13 +1065,6 @@ void NRF24_IRQHandler(void)
             uint8_t buf[32] = {0};
             readPayload(buf, len);
 
-            /* Phan loai theo DO DAI (do chip bao qua R_RX_PL_WID), khong theo
-             * 2 byte dau: ACK trang thai 5 byte co byte 0..1 = id goi + byte
-             * thap sequence, co the trung ID lenh (vd 01 10 = 0x1001).
-             *  - 5 byte : ACK trang thai -> bo qua, khong dong vao bo ghep
-             *  - 32 byte: manh dau lenh  -> bat dau ghep moi (ID phai hop le)
-             *  - 10 byte: manh cuoi      -> chi nhan khi da co dung manh dau
-             *  - khac   : khong hop le   -> huy lenh dang ghep */
             if (len == sizeof(AckPayload_t))
             {
                 continue;
@@ -1160,5 +1114,4 @@ void NRF24_IRQHandler(void)
         RF24_CE_LOW();
         sending = 0;
     }
-
 }

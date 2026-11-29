@@ -7,7 +7,9 @@
 static uint16_t adc_buffer[ADC_BUFFER_LENGTH];
 static float vbat_filtered = 0.0f;
 
-/* ================= INIT ================= */
+/* ============================================================
+ *                            INIT
+ * ============================================================ */
 
 void ADC_Init(void)
 {
@@ -37,7 +39,9 @@ HAL_StatusTypeDef ADC_Reinitialize(void)
     return HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, ADC_BUFFER_LENGTH);
 }
 
-/* ================= PROCESS ================= */
+/* ============================================================
+ *                          PROCESS
+ * ============================================================ */
 
 void ADC_GetVbat(float *vbat, uint8_t channel)
 {

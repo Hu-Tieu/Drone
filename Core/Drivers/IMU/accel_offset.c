@@ -1,6 +1,5 @@
 #include "accel_offset.h"
 
-/* Offset accel [m/s^2] theo truc body, cong vao accel trong imu_apply_accel */
 static volatile float g_accel_offset[3] = { 0.0f, 0.0f, 0.0f };
 static volatile uint8_t g_accel_offset_valid = 0U;
 static volatile float g_trim_roll = 0.0f;

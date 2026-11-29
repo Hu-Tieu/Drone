@@ -1,9 +1,3 @@
-/*
- * tof.c
- *
- *  Created on: Feb 13, 2026
- *      Author: trinh
- */
 #include "tof.h"
 #include "custom_ranging_sensor.h"
 #include "vl53lx_api_core.h"
@@ -27,9 +21,6 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
         num_targets = RANGING_SENSOR_NB_TARGET_PER_ZONE;
     }
 
-    /* Nhieu muc tieu: lay muc tieu hop le co TIN HIEU MANH NHAT (thuong la mat san)
-     * thay vi muc tieu gan nhat - bay cao, vung nhin ~25 do de bat chan ban / mep do
-     * vat lam TOF "dung" sai. */
     for (j = 0; j < num_targets; j++) {
         uint32_t status = Result.ZoneResult[0].Status[j];
         uint32_t dist = Result.ZoneResult[0].Distance[j];
@@ -45,7 +36,6 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
                 best_signal = signal;
             }
         }
-        /* Keep last good sample when status is invalid to avoid jitter spikes. */
     }
 
     if (best < 0) {
@@ -60,7 +50,6 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
     return 1U;
 }
 
-/* Lan cuoi co mot khung do ket thuc (ke ca khung loi). Watchdog dua vao day. */
 static uint32_t tof_last_event_ms = 0U;
 volatile uint16_t tof_recover_count = 0U;
 
@@ -79,26 +68,24 @@ int32_t TOF_Init(void) {
     {
         return ret;
     }
-    
+
     Profile.RangingProfile = RS_MULTI_TARGET_LONG_RANGE;
     Profile.TimingBudget = TIMING_BUDGET;
-    Profile.Frequency = (uint32_t) 1000 / TIMING_BUDGET; // Hz
+    Profile.Frequency = (uint32_t) 1000 / TIMING_BUDGET;
     Profile.EnableAmbient = 1;
     Profile.EnableSignal = 1;
-    
+
     ret = CUSTOM_RANGING_SENSOR_ConfigProfile(CUSTOM_VL53L3CX, &Profile);
     if (ret != BSP_ERROR_NONE)
     {
         return ret;
     }
-    
+
     ret = CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
     tof_last_event_ms = HAL_GetTick();
     return ret;
 }
 
-/* Khoi dong lai day du (XSHUT + boot + RefSpad): chan CPU hang chuc ms,
- * chi goi khi drone khong bay. */
 int32_t TOF_Reinitialize(void)
 {
     VL53L3CX_Object_t *obj = TOF_Obj();
@@ -106,8 +93,6 @@ int32_t TOF_Reinitialize(void)
     VL53LX_HistDmaAbort();
     if (obj != NULL)
     {
-        /* Cam bien co the dang treo: bo qua loi Stop. XSHUT trong Init se reset
-         * chip, nen xoa co de VL53L3CX_Init/Start khong tu choi lan goi thu hai. */
         if (obj->IsRanging != 0U)
             (void)CUSTOM_RANGING_SENSOR_Stop(CUSTOM_VL53L3CX);
         obj->IsRanging = 0U;
@@ -120,8 +105,6 @@ int32_t TOF_Reinitialize(void)
     return TOF_Init();
 }
 
-/* Khoi dong lai nhe: chi Stop + Start ranging (vai lenh ghi I2C, khong cho),
- * an toan khi dang bay. Cau hinh va hieu chuan giu nguyen. */
 static int32_t TOF_SoftRestart(void)
 {
     VL53L3CX_Object_t *obj = TOF_Obj();
@@ -132,7 +115,7 @@ static int32_t TOF_SoftRestart(void)
 
     if (obj->IsRanging != 0U)
         (void)CUSTOM_RANGING_SENSOR_Stop(CUSTOM_VL53L3CX);
-    obj->IsRanging = 0U;   /* Stop loi thi van phai cho phep Start */
+    obj->IsRanging = 0U;
 
     return CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
 }
@@ -144,7 +127,7 @@ uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
     if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
         return 0U;
 
-    tof_last_event_ms = now_ms;   /* gioi han tan suat thu lai */
+    tof_last_event_ms = now_ms;
     tof_recover_count++;
 
     ret = TOF_SoftRestart();
