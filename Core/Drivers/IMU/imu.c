@@ -17,27 +17,27 @@ static BMX160_t g_bmx160;
 static BMP388_t g_bmp388;
 
 typedef enum {
-    IMU_DMA_REQ_NONE = 0,
-    IMU_DMA_REQ_GYRO,
-    IMU_DMA_REQ_ACCEL,
-    IMU_DMA_REQ_MAG,
-    IMU_DMA_REQ_BARO
-} IMU_DMA_Request_t;
+    IMU_REQ_NONE = 0,
+    IMU_REQ_GYRO,
+    IMU_REQ_ACCEL,
+    IMU_REQ_MAG,
+    IMU_REQ_BARO
+} IMU_BusRequest_t;
 
-static volatile IMU_DMA_Request_t g_imu_dma_req = IMU_DMA_REQ_NONE;
-static IMU_Data_t *g_imu_dma_target = NULL;
-static Baro_Data_t *g_baro_dma_target = NULL;
+static volatile IMU_BusRequest_t g_imu_bus_req = IMU_REQ_NONE;
+static IMU_Data_t *g_imu_rx_target = NULL;
+static Baro_Data_t *g_baro_rx_target = NULL;
 static IMU_Data_t *g_gyro_frame_target = NULL;
 static uint8_t g_gyro_frame_active = 0U;
 static uint8_t g_gyro_frame_mode = 0U;
 static uint32_t g_gyro_frame_cyc = 0U;
-static uint8_t g_imu_dma_gyro_buf[BMX160_GYRO_LEN];
-static uint8_t g_imu_dma_accel_buf[BMX160_ACCEL_LEN];
-static uint8_t g_imu_dma_mag_buf[BMX160_MAG_LEN];
-static uint8_t g_imu_dma_frame_buf[BMX160_TEMP_FRAME_LEN];
+static uint8_t g_imu_rx_gyro_buf[BMX160_GYRO_LEN];
+static uint8_t g_imu_rx_accel_buf[BMX160_ACCEL_LEN];
+static uint8_t g_imu_rx_mag_buf[BMX160_MAG_LEN];
+static uint8_t g_imu_rx_frame_buf[BMX160_TEMP_FRAME_LEN];
 static uint8_t g_gyro_frame_has_temp = 0U;
 static uint8_t g_temp_div = 0U;
-static uint8_t g_baro_dma_buf[BMP388_LEN];
+static uint8_t g_baro_rx_buf[BMP388_LEN];
 
 /* ============================================================
  *                     HANG DOI MAU GYRO
@@ -64,25 +64,25 @@ static volatile uint32_t g_last_sample_ms = 0U;
 
 static void imu_service_pending_read(void);
 
-static uint8_t imu_claim_bus(IMU_DMA_Request_t req, uint8_t respect_pending)
+static uint8_t imu_claim_bus(IMU_BusRequest_t req, uint8_t respect_pending)
 {
     uint32_t primask = __get_PRIMASK();
     uint8_t ok = 0U;
 
     __disable_irq();
-    if ((g_imu_dma_req == IMU_DMA_REQ_NONE) &&
+    if ((g_imu_bus_req == IMU_REQ_NONE) &&
         ((respect_pending == 0U) || (g_gyro_read_pending == 0U)) &&
         (HAL_I2C_GetState(hi2c3_IMU) == HAL_I2C_STATE_READY) &&
         (__HAL_I2C_GET_FLAG(hi2c3_IMU, I2C_FLAG_BUSY) == RESET))
     {
-        g_imu_dma_req = req;
+        g_imu_bus_req = req;
         ok = 1U;
     }
     __set_PRIMASK(primask);
     return ok;
 }
 
-static HAL_StatusTypeDef imu_start_read_dma(IMU_DMA_Request_t req,
+static HAL_StatusTypeDef imu_start_read(IMU_BusRequest_t req,
                                             uint8_t reg,
                                             uint8_t *buf,
                                             uint16_t len,
@@ -95,9 +95,9 @@ static HAL_StatusTypeDef imu_start_read_dma(IMU_DMA_Request_t req,
         return HAL_BUSY;
     }
 
-    g_imu_dma_target = target;
+    g_imu_rx_target = target;
 
-    st = HAL_I2C_Mem_Read_DMA(hi2c3_IMU,
+    st = HAL_I2C_Mem_Read_IT(hi2c3_IMU,
                               BMX160_ADDRESS,
                               reg,
                               I2C_MEMADD_SIZE_8BIT,
@@ -105,34 +105,34 @@ static HAL_StatusTypeDef imu_start_read_dma(IMU_DMA_Request_t req,
                               len);
     if (st != HAL_OK)
     {
-        g_imu_dma_target = NULL;
-        g_imu_dma_req = IMU_DMA_REQ_NONE;
+        g_imu_rx_target = NULL;
+        g_imu_bus_req = IMU_REQ_NONE;
     }
 
     return st;
 }
 
-static HAL_StatusTypeDef baro_start_read_dma(Baro_Data_t *target)
+static HAL_StatusTypeDef baro_start_read(Baro_Data_t *target)
 {
     HAL_StatusTypeDef st;
 
-    if ((target == NULL) || (imu_claim_bus(IMU_DMA_REQ_BARO, 1U) == 0U))
+    if ((target == NULL) || (imu_claim_bus(IMU_REQ_BARO, 1U) == 0U))
     {
         return HAL_BUSY;
     }
 
-    g_baro_dma_target = target;
+    g_baro_rx_target = target;
 
-    st = HAL_I2C_Mem_Read_DMA(hi2c3_IMU,
+    st = HAL_I2C_Mem_Read_IT(hi2c3_IMU,
                               BMP388_ADDRESS,
                               BMP388_REG_DATA,
                               I2C_MEMADD_SIZE_8BIT,
-                              g_baro_dma_buf,
+                              g_baro_rx_buf,
                               BMP388_LEN);
     if (st != HAL_OK)
     {
-        g_baro_dma_target = NULL;
-        g_imu_dma_req = IMU_DMA_REQ_NONE;
+        g_baro_rx_target = NULL;
+        g_imu_bus_req = IMU_REQ_NONE;
     }
 
     return st;
@@ -442,7 +442,7 @@ static void imu_apply_baro(Baro_Data_t *baro, const uint8_t *data)
 
 void IMU_ReadBaro(Baro_Data_t *baro)
 {
-    (void)baro_start_read_dma(baro);
+    (void)baro_start_read(baro);
 }
 
 void IMU_InitBmx160(void) {
@@ -680,19 +680,14 @@ HAL_StatusTypeDef IMU_BusRecover(void)
 
     HAL_NVIC_DisableIRQ(TIM6_DAC_IRQn);
 
-    if ((hi2c3_IMU->hdmarx != NULL) &&
-        (HAL_DMA_GetState(hi2c3_IMU->hdmarx) != HAL_DMA_STATE_READY))
-    {
-        (void)HAL_DMA_Abort(hi2c3_IMU->hdmarx);
-    }
     (void)HAL_I2C_DeInit(hi2c3_IMU);
     I2C_BusRecovery();
     (void)HAL_I2C_Init(hi2c3_IMU);
 
     __disable_irq();
-    g_imu_dma_req = IMU_DMA_REQ_NONE;
-    g_imu_dma_target = NULL;
-    g_baro_dma_target = NULL;
+    g_imu_bus_req = IMU_REQ_NONE;
+    g_imu_rx_target = NULL;
+    g_baro_rx_target = NULL;
     g_gyro_frame_target = NULL;
     g_gyro_frame_active = 0U;
     g_gyro_frame_mode = 0U;
@@ -718,24 +713,19 @@ HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
     if (imu_data == NULL)
         return HAL_ERROR;
 
-    if ((hi2c3_IMU->hdmarx != NULL) &&
-        (HAL_DMA_GetState(hi2c3_IMU->hdmarx) != HAL_DMA_STATE_READY))
-    {
-        (void)HAL_DMA_Abort(hi2c3_IMU->hdmarx);
-    }
     (void)HAL_I2C_DeInit(hi2c3_IMU);
 
-    g_imu_dma_req = IMU_DMA_REQ_NONE;
-    g_imu_dma_target = NULL;
-    g_baro_dma_target = NULL;
+    g_imu_bus_req = IMU_REQ_NONE;
+    g_imu_rx_target = NULL;
+    g_baro_rx_target = NULL;
     g_gyro_frame_target = NULL;
     g_gyro_frame_active = 0U;
     g_gyro_frame_mode = 0U;
-    memset(g_imu_dma_gyro_buf, 0, sizeof(g_imu_dma_gyro_buf));
-    memset(g_imu_dma_accel_buf, 0, sizeof(g_imu_dma_accel_buf));
-    memset(g_imu_dma_mag_buf, 0, sizeof(g_imu_dma_mag_buf));
-    memset(g_imu_dma_frame_buf, 0, sizeof(g_imu_dma_frame_buf));
-    memset(g_baro_dma_buf, 0, sizeof(g_baro_dma_buf));
+    memset(g_imu_rx_gyro_buf, 0, sizeof(g_imu_rx_gyro_buf));
+    memset(g_imu_rx_accel_buf, 0, sizeof(g_imu_rx_accel_buf));
+    memset(g_imu_rx_mag_buf, 0, sizeof(g_imu_rx_mag_buf));
+    memset(g_imu_rx_frame_buf, 0, sizeof(g_imu_rx_frame_buf));
+    memset(g_baro_rx_buf, 0, sizeof(g_baro_rx_buf));
     g_sample_head = 0U;
     g_sample_tail = 0U;
     g_last_sample_ms = HAL_GetTick();
@@ -804,27 +794,27 @@ void IMU_CalibAccel(IMU_Data_t *imu)
 }
 void IMU_ReadGyro(IMU_Data_t *imu)
 {
-    (void)imu_start_read_dma(IMU_DMA_REQ_GYRO,
+    (void)imu_start_read(IMU_REQ_GYRO,
                              BMX160_REG_GYRO_DATA_0,
-                             g_imu_dma_gyro_buf,
+                             g_imu_rx_gyro_buf,
                              BMX160_GYRO_LEN,
                              imu);
 }
 
 void IMU_ReadAccel(IMU_Data_t *imu_data)
 {
-    (void)imu_start_read_dma(IMU_DMA_REQ_ACCEL,
+    (void)imu_start_read(IMU_REQ_ACCEL,
                              BMX160_REG_ACCEL_DATA_0,
-                             g_imu_dma_accel_buf,
+                             g_imu_rx_accel_buf,
                              BMX160_ACCEL_LEN,
                              imu_data);
 }
 
 void IMU_ReadMag(IMU_Data_t *imu_data)
 {
-    (void)imu_start_read_dma(IMU_DMA_REQ_MAG,
+    (void)imu_start_read(IMU_REQ_MAG,
                              BMX160_REG_MAG_DATA_0,
-                             g_imu_dma_mag_buf,
+                             g_imu_rx_mag_buf,
                              BMX160_MAG_LEN,
                              imu_data);
 }
@@ -856,14 +846,14 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
     {
         frame_mode = 2U;
         reg = BMX160_REG_MAG_DATA_0;
-        buf = g_imu_dma_frame_buf;
+        buf = g_imu_rx_frame_buf;
         len = BMX160_MAG_LEN + BMX160_GYRO_LEN + BMX160_ACCEL_LEN;
     }
     else if (read_accel != 0U)
     {
         frame_mode = 1U;
         reg = BMX160_REG_GYRO_DATA_0;
-        buf = g_imu_dma_frame_buf;
+        buf = g_imu_rx_frame_buf;
         len = BMX160_GYRO_LEN + BMX160_ACCEL_LEN;
         if (g_temp_div >= BMX160_TEMP_EVERY_N_ACCEL)
         {
@@ -874,11 +864,11 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
     {
         frame_mode = 0U;
         reg = BMX160_REG_GYRO_DATA_0;
-        buf = g_imu_dma_gyro_buf;
+        buf = g_imu_rx_gyro_buf;
         len = BMX160_GYRO_LEN;
     }
 
-    if (imu_claim_bus(IMU_DMA_REQ_GYRO, 0U) == 0U)
+    if (imu_claim_bus(IMU_REQ_GYRO, 0U) == 0U)
     {
         return HAL_BUSY;
     }
@@ -904,9 +894,9 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
     g_gyro_frame_mode = frame_mode;
     g_gyro_frame_cyc = Timebase_Cycles();
     g_gyro_frame_active = 1U;
-    g_imu_dma_target = &g_gyro_scratch;
+    g_imu_rx_target = &g_gyro_scratch;
 
-    st = HAL_I2C_Mem_Read_DMA(hi2c3_IMU,
+    st = HAL_I2C_Mem_Read_IT(hi2c3_IMU,
                               BMX160_ADDRESS,
                               reg,
                               I2C_MEMADD_SIZE_8BIT,
@@ -917,8 +907,8 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
         g_gyro_frame_target = NULL;
         g_gyro_frame_mode = 0U;
         g_gyro_frame_active = 0U;
-        g_imu_dma_target = NULL;
-        g_imu_dma_req = IMU_DMA_REQ_NONE;
+        g_imu_rx_target = NULL;
+        g_imu_bus_req = IMU_REQ_NONE;
     }
 
     return st;
@@ -931,7 +921,7 @@ HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag)
 
     primask = __get_PRIMASK();
     __disable_irq();
-    if (g_imu_dma_req != IMU_DMA_REQ_NONE)
+    if (g_imu_bus_req != IMU_REQ_NONE)
     {
         if (g_gyro_read_pending != 0U)
         {
@@ -961,7 +951,7 @@ static void imu_service_pending_read(void)
 
     primask = __get_PRIMASK();
     __disable_irq();
-    if ((g_gyro_read_pending == 0U) || (g_imu_dma_req != IMU_DMA_REQ_NONE))
+    if ((g_gyro_read_pending == 0U) || (g_imu_bus_req != IMU_REQ_NONE))
     {
         __set_PRIMASK(primask);
         return;
@@ -1056,20 +1046,20 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
 {
     IMU_Data_t *imu_target;
     Baro_Data_t *baro_target;
-    IMU_DMA_Request_t req;
+    IMU_BusRequest_t req;
 
     if (hi2c != hi2c3_IMU)
     {
         return;
     }
 
-    imu_target = g_imu_dma_target;
-    baro_target = g_baro_dma_target;
-    req = g_imu_dma_req;
+    imu_target = g_imu_rx_target;
+    baro_target = g_baro_rx_target;
+    req = g_imu_bus_req;
 
-    g_imu_dma_req = IMU_DMA_REQ_NONE;
-    g_imu_dma_target = NULL;
-    g_baro_dma_target = NULL;
+    g_imu_bus_req = IMU_REQ_NONE;
+    g_imu_rx_target = NULL;
+    g_baro_rx_target = NULL;
 
     if ((imu_target == NULL) && (baro_target == NULL))
     {
@@ -1077,13 +1067,13 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
         return;
     }
 
-    if (req == IMU_DMA_REQ_GYRO)
+    if (req == IMU_REQ_GYRO)
     {
         if (imu_target != NULL)
         {
             if (g_gyro_frame_active && (imu_target == g_gyro_frame_target) && (g_gyro_frame_mode != 0U))
             {
-                const uint8_t *frame = g_imu_dma_frame_buf;
+                const uint8_t *frame = g_imu_rx_frame_buf;
                 if (g_gyro_frame_mode == 2U)
                 {
                     const uint8_t *mag_frame = frame;
@@ -1117,16 +1107,16 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
             }
             else
             {
-                imu_apply_gyro(imu_target, g_imu_dma_gyro_buf);
+                imu_apply_gyro(imu_target, g_imu_rx_gyro_buf);
                 imu_finish_gyro_frame();
             }
         }
     }
-    else if (req == IMU_DMA_REQ_BARO)
+    else if (req == IMU_REQ_BARO)
     {
         if (baro_target != NULL)
         {
-            imu_apply_baro(baro_target, g_baro_dma_buf);
+            imu_apply_baro(baro_target, g_baro_rx_buf);
         }
     }
 
@@ -1138,9 +1128,9 @@ void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
     if (hi2c == hi2c3_IMU)
     {
         imu_queue_stats.i2c_errors++;
-        g_imu_dma_req = IMU_DMA_REQ_NONE;
-        g_imu_dma_target = NULL;
-        g_baro_dma_target = NULL;
+        g_imu_bus_req = IMU_REQ_NONE;
+        g_imu_rx_target = NULL;
+        g_baro_rx_target = NULL;
         g_gyro_frame_target = NULL;
         g_gyro_frame_mode = 0U;
         g_gyro_frame_active = 0U;

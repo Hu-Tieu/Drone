@@ -50,6 +50,77 @@ uint8_t readReg(uint8_t reg);
 static uint32_t g_rf24_tx_started_at_ms = 0U;
 
 /* ============================================================
+ *                     SPI DMA (TX PAYLOAD)
+ * ============================================================ */
+#define RF24_DMA_PARTS            3U
+#define RF24_DMA_WAIT_TIMEOUT_MS  2U
+
+static uint8_t g_rf24_tx_buf[RF24_DMA_PARTS][33];
+static volatile uint8_t g_rf24_dma_part = 0U;
+
+static void rf24_dma_abort(void)
+{
+    (void)HAL_SPI_Abort(&hspi1);
+    RF24_CSN_HIGH();
+    g_rf24_dma_part = 0U;
+    sending = 0U;
+}
+
+static void rf24_spi_begin(void)
+{
+    if (g_rf24_dma_part != 0U)
+    {
+        const uint32_t t0 = HAL_GetTick();
+        while (g_rf24_dma_part != 0U)
+        {
+            if ((HAL_GetTick() - t0) > RF24_DMA_WAIT_TIMEOUT_MS)
+            {
+                rf24_dma_abort();
+                break;
+            }
+        }
+    }
+    RF24_CSN_LOW();
+}
+
+static void rf24_dma_start(uint8_t part)
+{
+    g_rf24_dma_part = (uint8_t)(part + 1U);
+    RF24_CSN_LOW();
+    if (HAL_SPI_Transmit_DMA(&hspi1, g_rf24_tx_buf[part], sizeof(g_rf24_tx_buf[part])) != HAL_OK)
+    {
+        RF24_CSN_HIGH();
+        g_rf24_dma_part = 0U;
+        sending = 0U;
+    }
+}
+
+void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
+{
+    if ((hspi != &hspi1) || (g_rf24_dma_part == 0U))
+        return;
+    RF24_CSN_HIGH();
+    if (g_rf24_dma_part < RF24_DMA_PARTS)
+    {
+        rf24_dma_start(g_rf24_dma_part);
+    }
+    else
+    {
+        g_rf24_dma_part = 0U;
+        RF24_CE_HIGH();
+    }
+}
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
+{
+    if ((hspi != &hspi1) || (g_rf24_dma_part == 0U))
+        return;
+    RF24_CSN_HIGH();
+    g_rf24_dma_part = 0U;
+    sending = 0U;
+}
+
+/* ============================================================
  *                        SPI TRANSFER
  * ============================================================ */
 
@@ -73,7 +144,7 @@ uint8_t readReg(uint8_t reg)
     tx[0] = 0x00 | (reg & 0x1F);
     tx[1] = 0xFF;
 
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     (void)HAL_SPI_TransmitReceive(&hspi1, tx, rx, 2, 10U);
 
@@ -83,7 +154,7 @@ uint8_t readReg(uint8_t reg)
 }
 static void writeReg(uint8_t reg,uint8_t val)
 {
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     spi(CMD_W_REGISTER | reg);
     spi(val);
@@ -93,7 +164,7 @@ static void writeReg(uint8_t reg,uint8_t val)
 
 static void writeBuf(uint8_t reg,uint8_t *buf,uint8_t len)
 {
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     spi(CMD_W_REGISTER | reg);
 
@@ -107,7 +178,7 @@ static void writeBuf(uint8_t reg,uint8_t *buf,uint8_t len)
  * ============================================================ */
 static void readPayload(uint8_t *buf,uint8_t len)
 {
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     spi(CMD_R_RX_PAYLOAD);
 
@@ -115,20 +186,10 @@ static void readPayload(uint8_t *buf,uint8_t len)
 
     RF24_CSN_HIGH();
 }
-static void writePayload(uint8_t *buf,uint8_t len)
-{
-    RF24_CSN_LOW();
-
-    spi(CMD_W_TX_PAYLOAD);
-
-    (void)HAL_SPI_Transmit(&hspi1, buf, len, 10U);
-
-    RF24_CSN_HIGH();
-}
 
 static void flushTX()
 {
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     spi(CMD_FLUSH_TX);
 
@@ -136,7 +197,7 @@ static void flushTX()
 }
 static void flushRX()
 {
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     spi(CMD_FLUSH_RX);
 
@@ -144,7 +205,7 @@ static void flushRX()
 }
 static void writeCmd(uint8_t cmd,uint8_t val)
 {
-    RF24_CSN_LOW();
+    rf24_spi_begin();
 
     spi(cmd);
     spi(val);
@@ -156,7 +217,7 @@ uint8_t readPayloadWidth()
 {
     uint8_t w;
 
-    RF24_CSN_LOW();
+    rf24_spi_begin();
     spi(CMD_R_RX_PL_WID);
     w = spi(0xFF);
     RF24_CSN_HIGH();
@@ -1025,14 +1086,15 @@ void NRF24_Send(void)
     flushTX();
     writeReg(REG_STATUS, STATUS_RX_DR | STATUS_TX_DS | STATUS_MAX_RT);
 
-    for (int p = 0; p < 3; p++)
+    for (uint8_t p = 0U; p < RF24_DMA_PARTS; p++)
     {
-        writePayload(&msg[p * 32], 32);
+        g_rf24_tx_buf[p][0] = CMD_W_TX_PAYLOAD;
+        memcpy(&g_rf24_tx_buf[p][1], &msg[p * 32U], 32U);
     }
 
     g_rf24_tx_started_at_ms = HAL_GetTick();
     sending = 1;
-    RF24_CE_HIGH();
+    rf24_dma_start(0U);
 }
 
 void NRF24_IRQHandler(void)
