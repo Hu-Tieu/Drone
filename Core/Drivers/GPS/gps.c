@@ -63,9 +63,6 @@ HAL_StatusTypeDef GPS_Init(UART_HandleTypeDef *huart)
     memset(&stats, 0, sizeof(stats));
     ubx_state = UBX_ST_SYNC1;
 
-    if (GPS_SetBaud(GPS_DEFAULT_BAUD) != HAL_OK)
-        return HAL_ERROR;
-
     return gps_configure();
 }
 
@@ -346,6 +343,7 @@ static uint8_t ack_wait_id = 0U;
 
 static GPS_Data_t *pvt_target = NULL;
 static uint8_t pvt_new = 0U;
+static uint32_t last_pvt_ms = 0U;
 
 static inline uint16_t rd_u16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
 static inline uint32_t rd_u32(const uint8_t *p)
@@ -401,6 +399,7 @@ static void ubx_handle_frame(const GPS_UbxFrame_t *f)
     if ((f->cls == UBX_CLASS_NAV) && (f->id == UBX_ID_NAV_PVT) && (f->len == UBX_NAV_PVT_LEN))
     {
         stats.nav_pvt_frames++;
+        last_pvt_ms = HAL_GetTick();
         if (pvt_target != NULL)
         {
             nav_pvt_decode(f->payload, pvt_target);
@@ -437,6 +436,7 @@ static uint8_t ubx_pump(uint32_t timeout_ms, uint8_t wait_pvt)
 
     while ((HAL_GetTick() - start) < timeout_ms)
     {
+        Safety_KickWatchdog();
         uint16_t n = GPS_Read(chunk, sizeof(chunk));
         for (uint16_t i = 0U; i < n; i++)
         {
@@ -539,32 +539,42 @@ static void gps_switch_baud(void)
     (void)GPS_SetBaud(GPS_TARGET_BAUD);
 }
 
+static GPS_AckResult_t gps_save_flash(void)
+{
+    ValsetMsg_t m;
+
+    valset_begin(&m, UBX_LAYER_FLASH);
+    valset_add(&m, CFG_UART1OUTPROT_UBX,         1U,                    1U);
+    valset_add(&m, CFG_UART1OUTPROT_NMEA,        0U,                    1U);
+    valset_add(&m, CFG_MSGOUT_UBX_NAV_PVT_UART1, 1U,                    1U);
+    valset_add(&m, CFG_MSGOUT_UBX_NAV_COV_UART1, GPS_NAV_COV_RATE,      1U);
+    valset_add(&m, CFG_RATE_MEAS,                rx_cfg.meas_period_ms, 2U);
+    valset_add(&m, CFG_NAVSPG_DYNMODEL,          rx_cfg.dynmodel,       1U);
+    valset_add(&m, CFG_UART1_BAUDRATE,           GPS_TARGET_BAUD,       4U);
+    return ubx_valset_send_wait(&m);
+}
+
 static HAL_StatusTypeDef gps_configure(void)
 {
-    GPS_AckResult_t r;
+    static const uint32_t bauds[] = { GPS_TARGET_BAUD, GPS_DEFAULT_BAUD, GPS_LEGACY_BAUD };
+    GPS_AckResult_t r = GPS_ACK_NONE;
 
-    r = gps_send_main_config();
-    if (r == GPS_ACK_OK)
+    stats.found_baud = 0U;
+    for (uint8_t i = 0U; i < (uint8_t)(sizeof(bauds) / sizeof(bauds[0])); i++)
     {
-        stats.found_baud = GPS_DEFAULT_BAUD;
+        if (GPS_SetBaud(bauds[i]) != HAL_OK)
+            continue;
+        r = gps_send_main_config();
+        if (r == GPS_ACK_OK)
+            stats.found_baud = bauds[i];
+        if (r != GPS_ACK_NONE)
+            break;
+    }
+
+    if ((r == GPS_ACK_OK) && (stats.found_baud != GPS_TARGET_BAUD))
+    {
+        stats.flash_save = gps_save_flash();
         gps_switch_baud();
-    }
-    if (r == GPS_ACK_NONE)
-    {
-        (void)GPS_SetBaud(GPS_TARGET_BAUD);
-        r = gps_send_main_config();
-        if (r == GPS_ACK_OK)
-            stats.found_baud = GPS_TARGET_BAUD;
-    }
-    if (r == GPS_ACK_NONE)
-    {
-        (void)GPS_SetBaud(GPS_LEGACY_BAUD);
-        r = gps_send_main_config();
-        if (r == GPS_ACK_OK)
-        {
-            stats.found_baud = GPS_LEGACY_BAUD;
-            gps_switch_baud();
-        }
     }
 
     if (r == GPS_ACK_NAK)
@@ -764,4 +774,31 @@ GPS_CfgStatus_t GPS_GetConfigStatus(void)
 uint8_t GPS_GetConfigCount(void)
 {
     return cfg_count;
+}
+
+/* ============================================================
+ *                  DO LAI KHI MAT GPS (SAFETY)
+ * ============================================================ */
+void GPS_ServiceLink(uint8_t allow)
+{
+    static uint32_t seen_activity = 0U;
+    static uint32_t last_try_ms = 0U;
+    const uint32_t now = HAL_GetTick();
+    const uint32_t activity = stats.rx_bytes + stats.uart_errors;
+    const uint8_t active = (uint8_t)(activity != seen_activity);
+
+    seen_activity = activity;
+    if ((gps_huart == NULL) || (cfg_step != CFG_STEP_NONE))
+        return;
+    if ((now - last_pvt_ms) < GPS_RELINK_NO_PVT_MS)
+        return;
+    if ((allow == 0U) || (active == 0U))
+        return;
+    if ((last_try_ms != 0U) && ((now - last_try_ms) < GPS_RELINK_RETRY_MS))
+        return;
+
+    last_try_ms = now;
+    stats.relink_count++;
+    (void)gps_configure();
+    seen_activity = stats.rx_bytes + stats.uart_errors;
 }

@@ -341,6 +341,7 @@ static void handle_lower(SchedulerContext_t *ctx) {
         ((FlightMode_Get() != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))
         PWM_MotorTest_Stop();
     GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(FlightMode_Get() >= SYSTEM_MODE_TEST));
+    GPS_ServiceLink((uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
     GPS_ServiceConfig((uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
 }
 

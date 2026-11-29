@@ -8,6 +8,8 @@
 #define GPS_DEFAULT_BAUD     38400U
 #define GPS_TARGET_BAUD      921600U
 #define GPS_LEGACY_BAUD      115200U
+#define GPS_RELINK_NO_PVT_MS 3000U
+#define GPS_RELINK_RETRY_MS  10000U
 #define GPS_MEAS_PERIOD_MS   100U
 #define GPS_DYNMODEL         7U
 #define GPS_TX_TIMEOUT_MS    100U
@@ -153,6 +155,8 @@ typedef struct {
     uint32_t baud;
     uint32_t found_baud;
     GPS_InitResult_t init_result;
+    GPS_AckResult_t flash_save;
+    uint32_t relink_count;
 } GPS_Stats_t;
 
 HAL_StatusTypeDef GPS_Init(UART_HandleTypeDef *huart);
@@ -173,6 +177,7 @@ uint8_t GPS_RequestConfig(const GPS_RxConfig_t *cfg);
 uint8_t GPS_ConfigIsValid(const GPS_RxConfig_t *cfg);
 
 void GPS_ServiceConfig(uint8_t allow_send);
+void GPS_ServiceLink(uint8_t allow);
 
 const GPS_RxConfig_t *GPS_GetConfig(void);
 GPS_CfgStatus_t GPS_GetConfigStatus(void);
