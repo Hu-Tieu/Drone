@@ -45,7 +45,10 @@ static uint8_t g_imu_dma_gyro_buf[BMX160_GYRO_LEN];
 static uint8_t g_imu_dma_accel_buf[BMX160_ACCEL_LEN];
 static uint8_t g_imu_dma_mag_buf[BMX160_MAG_LEN];
 /* Combined frame buffer for scheduled reads (gyro [+ accel] [+ mag]) */
-static uint8_t g_imu_dma_frame_buf[BMX160_GYRO_LEN + BMX160_ACCEL_LEN + BMX160_MAG_LEN];
+static uint8_t g_imu_dma_frame_buf[BMX160_TEMP_FRAME_LEN];   /* >= MAG+GYRO+ACCEL (20) */
+/* Frame gyro+accel dang doc co keo dai toi thanh ghi nhiet khong */
+static uint8_t g_gyro_frame_has_temp = 0U;
+static uint8_t g_temp_div = 0U;
 static uint8_t g_baro_dma_buf[BMP388_LEN];
 
 /* ================= HANG DOI MAU GYRO =================
@@ -895,11 +898,15 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
     }
     else if (read_accel != 0U)
     {
-        /* gyro + accel */
+        /* gyro + accel (thinh thoang keo dai toi thanh ghi nhiet) */
         frame_mode = 1U;
         reg = BMX160_REG_GYRO_DATA_0;
         buf = g_imu_dma_frame_buf;
         len = BMX160_GYRO_LEN + BMX160_ACCEL_LEN;
+        if (g_temp_div >= BMX160_TEMP_EVERY_N_ACCEL)
+        {
+            len = BMX160_TEMP_FRAME_LEN;
+        }
     }
     else
     {
@@ -915,6 +922,23 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
         return HAL_BUSY;
     }
 
+    if (frame_mode == 1U)
+    {
+        if (len == BMX160_TEMP_FRAME_LEN)
+        {
+            g_gyro_frame_has_temp = 1U;
+            g_temp_div = 0U;
+        }
+        else
+        {
+            g_gyro_frame_has_temp = 0U;
+            g_temp_div++;
+        }
+    }
+    else
+    {
+        g_gyro_frame_has_temp = 0U;
+    }
     g_gyro_frame_target = &g_gyro_scratch;
     g_gyro_frame_mode = frame_mode;
     g_gyro_frame_cyc = Timebase_Cycles();   /* lenh doc bi hoan -> moc nay la luc doc that */
@@ -1044,6 +1068,8 @@ uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode)
 
     s = &g_sample_queue[tail];
     dst->t_cyc = s->data.t_cyc;
+    dst->temp_c = s->data.temp_c;
+    dst->temp_seq = s->data.temp_seq;
     dst->gx = s->data.gx;
     dst->gy = s->data.gy;
     dst->gz = s->data.gz;
@@ -1125,6 +1151,17 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c)
                 {
                     imu_apply_gyro(imu_target, frame);
                     imu_apply_accel(imu_target, frame + BMX160_GYRO_LEN);
+                    if (g_gyro_frame_has_temp != 0U)
+                    {
+                        const uint8_t *tp = frame + (BMX160_REG_TEMP_0 - BMX160_REG_GYRO_DATA_0);
+                        const int16_t traw = (int16_t)(tp[0] | (tp[1] << 8));
+                        if ((uint16_t)traw != 0x8000U)
+                        {
+                            imu_target->temp_c = 23.0f + (float)traw / 512.0f;
+                            imu_target->temp_seq++;
+                        }
+                        g_gyro_frame_has_temp = 0U;
+                    }
                 }
 
                 imu_finish_gyro_frame();

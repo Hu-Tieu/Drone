@@ -728,6 +728,7 @@ static void build_control(Packet2_t *p, const ControlSystem_t *sys, uint16_t seq
     p->tau_z = f32_to_i16(sys->signals.torque_pid.tau_z, TELEM_SCALE);
     p->distance = (int16_t)sys->sensor.distance;
     p->baro_alt = sys->state.baro_altitude;
+    p->imu_temp = f32_to_i16(sys->sensor.imu.temp_c, TELEM_TEMP_SCALE);
 }
 
 static void build_gps(Packet3_t *p, const ControlSystem_t *sys, uint16_t seq)

@@ -49,6 +49,11 @@ typedef struct
      * dt giua 2 mau = Timebase_ElapsedS(t_cyc, t_cyc_truoc). */
     uint32_t t_cyc;
 
+    /* Nhiet do chip BMX160 [degC], cap nhat ~1 Hz (giu gia tri cu giua cac lan) */
+    float temp_c;
+    /* So lan cap nhat temp_c (de biet mau nao co nhiet moi) */
+    uint16_t temp_seq;
+
 } IMU_Data_t;
 typedef struct
 {
@@ -126,6 +131,13 @@ typedef struct {
 /* ================= ACCEL ================= */
 #define BMX160_REG_ACCEL_DATA_0      0x12
 #define BMX160_ACCEL_LEN             6
+
+/* ================= TEMPERATURE =================
+ * int16, 0 = 23 degC, 1 LSB = 1/512 K, 0x8000 = khong hop le.
+ * Doc ~1 Hz bang cach keo dai 1 frame gyro+accel tu 0x0C toi 0x21. */
+#define BMX160_REG_TEMP_0            0x20
+#define BMX160_TEMP_FRAME_LEN        (BMX160_REG_TEMP_0 + 2 - BMX160_REG_GYRO_DATA_0)  /* 22 */
+#define BMX160_TEMP_EVERY_N_ACCEL    128U    /* frame gyro+accel thu N -> kem nhiet (~1.4 Hz) */
 /* Number of accel samples to average during calibration */
 #define ACCEL_CALIB_SAMPLES 200
 /* Configuration Registers */

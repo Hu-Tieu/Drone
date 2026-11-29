@@ -179,6 +179,7 @@ typedef struct __attribute__((packed))
 /* Packet5 chan doan rung */
 #define TELEM_VIB_GYRO_SCALE             100.0f   /* deg/s * 100 */
 #define TELEM_VIB_ACCEL_SCALE            1000.0f  /* m/s^2 * 1000 */
+#define TELEM_TEMP_SCALE                 100.0f   /* degC * 100 (Packet2.imu_temp) */
 /* Packet4.ctrl_flags */
 #define TELEM_CTRL_PID_RATE_ANGLE_SET    0x01U   /* da nhan PID Rate+Angle tu PC */
 /* Packet5.kf: KF dang dung [N/(rad/s)^2] * TELEM_KF_SCALE (uint16, 1e-8 / LSB) */
@@ -372,7 +373,8 @@ typedef struct __attribute__((packed))
     uint16_t tof_sample_sequence; /* sample count, reset epoch, latest-sample validity */
     float    baro_alt;
 
-    uint8_t  reserved[3];
+    int16_t  imu_temp;      /* nhiet do chip BMX160 [degC] * TELEM_TEMP_SCALE (~1 Hz) */
+    uint8_t  reserved;
 
 } Packet2_t;
 
