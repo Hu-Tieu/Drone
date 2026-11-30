@@ -15,6 +15,7 @@
 #include "1_Estimation/sensor_prefilter.h"
 #include "1_Estimation/sensor_calibration.h"
 #include "1_Estimation/attitude_estimator.h"
+#include "1_Estimation/attitude_ekf.h"
 #include "1_Estimation/altitude_estimator.h"
 #include "1_Estimation/gps_navigation.h"
 
@@ -59,6 +60,7 @@ struct ControlSystem_t {
      *                     Estimation result
      * ============================================================ */
     AttitudeEstimator_t estimator;
+    AttEkf_t att_ekf;
     Vec3f_t attitude;
     Vec3f_t rates;
     GpsNav_t gps_nav;

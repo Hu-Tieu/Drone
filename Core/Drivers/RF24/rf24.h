@@ -222,6 +222,12 @@ typedef struct
 #define TELEM_ID_NAV      6U
 #define TELEM_ID_GPS_DEBUG 7U
 #define TELEM_ID_GPS_COV  8U
+#define TELEM_ID_ATT_EKF  9U
+
+#define TELEM_EKF_BIAS_SCALE             100000.0f
+#define TELEM_EKF_SIGMA_SCALE            100000.0f
+#define TELEM_EKF_NIS_SCALE              100.0f
+#define TELEM_EKF_WEIGHT_SCALE           255.0f
 
 #define TELEM_THRUST_SCALE               100.0f
 
@@ -490,6 +496,37 @@ typedef struct __attribute__((packed))
     uint8_t  cov_flags;
 } Packet8_t;
 
+/* ============================================================
+ *        PACKET 9 - ATT EKF (32 BYTE, slot xoay vong)
+ * ============================================================ */
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;
+    uint16_t sequence;
+
+    int16_t  ekf_euler_x;
+    int16_t  ekf_euler_y;
+    int16_t  ekf_euler_z;
+
+    int16_t  ekf_bias_x;
+    int16_t  ekf_bias_y;
+    int16_t  ekf_bias_z;
+
+    uint16_t ekf_sig_x;
+    uint16_t ekf_sig_y;
+    uint16_t ekf_sig_z;
+
+    uint16_t ekf_nis_acc;
+    uint16_t ekf_nis_mag;
+    uint8_t  ekf_flags;
+    uint8_t  ekf_acc_weight;
+    uint16_t ekf_sig_bias_xy;
+    uint8_t  ekf_acc_gated;
+    uint8_t  ekf_mag_gated;
+    uint8_t  reserved;
+} Packet9_t;
+
 typedef union
 {
     Packet3_t gps;
@@ -498,6 +535,7 @@ typedef union
     Packet6_t nav;
     Packet7_t gps_debug;
     Packet8_t gps_cov;
+    Packet9_t att_ekf;
 } TelemetrySlot_t;
 
 typedef struct __attribute__((packed))
@@ -513,6 +551,7 @@ typedef struct __attribute__((packed))
 
 _Static_assert(sizeof(Packet1_t) == 32, "Packet1 size error");
 _Static_assert(sizeof(Packet2_t) == 32, "Packet2 size error");
+_Static_assert(sizeof(Packet9_t) == 32, "Packet9 size error");
 _Static_assert(sizeof(Packet3_t) == 32, "Packet3 size error");
 _Static_assert(sizeof(Packet4_t) == 32, "Packet4 size error");
 _Static_assert(sizeof(Packet5_t) == 32, "Packet5 size error");

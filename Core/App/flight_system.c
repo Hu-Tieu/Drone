@@ -28,6 +28,7 @@ void FlightSystem_Init(ControlSystem_t *sys)
     CF_Init(&est->phi,   ft->cf_alpha_ground, gyro_dt);
     CF_Init(&est->theta, ft->cf_alpha_ground, gyro_dt);
     CF_Init(&est->psi,   ft->cf_alpha_ground, gyro_dt);
+    AttEkf_Reset(&sys->att_ekf);
 
     LPF_FirstOrder_Init(&sys->accel_lpf.ax, ft->accel_cutoff_hz, accele_dt);
     LPF_FirstOrder_Init(&sys->accel_lpf.ay, ft->accel_cutoff_hz, accele_dt);

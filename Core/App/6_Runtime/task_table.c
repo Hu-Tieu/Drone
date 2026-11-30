@@ -118,6 +118,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
          Diag_AddGyroResidual(dx, dy, dz);
      }
      Attitude_Update(&sys->state, &sys->estimator, GYRO_ANGLE);
+     AttEkf_Predict(&sys->att_ekf, &sys->state);
 
     uint8_t pid_active = FlightMode_PidEnabled(sys);
     if (pid_active != pid_active_last_tick)
@@ -222,6 +223,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
         }
         sys->state.total_thrust = sys->signals.thrust_sp;
         Attitude_Update(&sys->state, &sys->estimator, ACCEL_ANGLE);
+        AttEkf_UpdateAccel(&sys->att_ekf, &sys->state);
     }
 
     /* ============================================================
@@ -277,6 +279,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     {
         Prefilter_Mag(&sys->sensor, &sys->state, &sys->mag_lpf);
         Attitude_Update(&sys->state, &sys->estimator, MAG_ANGLE);
+        AttEkf_UpdateMag(&sys->att_ekf, &sys->state);
     }
     /* ============================================================
      *                     POSITION LOOP 25Hz
