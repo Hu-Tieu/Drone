@@ -1060,6 +1060,7 @@ static void build_att_ekf(Packet9_t *p, const ControlSystem_t *sys, uint16_t seq
     p->ekf_sig_bias_xy = f32_to_u16_sat(sqrtf(0.5f * (e->P[21] + e->P[28])) * TELEM_EKF_SIGMA_SCALE * 10.0f);
     p->ekf_acc_gated = (uint8_t)(e->acc_gated & 0xFFU);
     p->ekf_mag_gated = (uint8_t)(e->mag_gated & 0xFFU);
+    p->ekf_reinit_count = e->reinit_count;
 }
 
 static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)

@@ -524,7 +524,7 @@ typedef struct __attribute__((packed))
     uint16_t ekf_sig_bias_xy;
     uint8_t  ekf_acc_gated;
     uint8_t  ekf_mag_gated;
-    uint8_t  reserved;
+    uint8_t  ekf_reinit_count;
 } Packet9_t;
 
 typedef union

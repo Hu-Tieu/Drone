@@ -118,9 +118,11 @@ static void inject(AttEkf_t *e, const float dx[6])
     q_euler(e->q, e->euler);
 }
 
-static float scalar_update(float P[36], float dx[6], const float h[6], float nu0, float R)
+static float scalar_update(float P[36], float dx[6], const float h[6], float nu0, float R,
+                           uint8_t learn_bias)
 {
     float ph[6];
+    float k[6];
     float hdx = 0.0f;
     for (int i = 0; i < 6; i++)
     {
@@ -136,12 +138,27 @@ static float scalar_update(float P[36], float dx[6], const float h[6], float nu0
     const float nu = nu0 - hdx;
     const float inv = 1.0f / S;
     for (int i = 0; i < 6; i++)
+        k[i] = ((i >= 3) && (learn_bias == 0U)) ? 0.0f : ph[i] * inv;
+    for (int i = 0; i < 6; i++)
     {
-        dx[i] += ph[i] * inv * nu;
+        dx[i] += k[i] * nu;
         for (int j = 0; j < 6; j++)
-            P[i*6 + j] -= ph[i] * ph[j] * inv;
+            P[i*6 + j] += -k[i] * ph[j] - ph[i] * k[j] + k[i] * S * k[j];
     }
     return nu * nu * inv;
+}
+
+static void reinit_block(float P[36], int i0, int n, float var)
+{
+    for (int i = i0; i < i0 + n; i++)
+    {
+        for (int j = 0; j < 6; j++)
+        {
+            P[i*6 + j] = 0.0f;
+            P[j*6 + i] = 0.0f;
+        }
+        P[i*6 + i] = var;
+    }
 }
 
 /* ============================================================
@@ -296,6 +313,21 @@ void AttEkf_UpdateAccel(AttEkf_t *e, const DroneState_t *state)
                     ekf_soft_weight(sqrtf(p*p + q*q + r*r), ft->rate_sigma_rad_s);
     e->acc_weight = w;
 
+    const float rate = sqrtf(p*p + q*q + r*r);
+    e->stationary = (uint8_t)((fabsf(n - g_ref) < ATT_EKF_STAT_NORM_M_S2) &&
+                              (rate < ATT_EKF_STAT_RATE_DPS * DEG2RAD) && (e->in_flight == 0U));
+    if (e->stationary)
+    {
+        flags |= ATT_EKF_FLAG_STATIONARY;
+        if (e->stationary_ticks < 0xFFFFU)
+            e->stationary_ticks++;
+    }
+    else
+    {
+        e->stationary_ticks = 0U;
+    }
+    const uint8_t learn = (uint8_t)(e->stationary_ticks >= ATT_EKF_STAT_LEARN_TICKS);
+
     if (e->in_flight && (ft->accel_in_flight == 0U))
     {
         e->flags = flags;
@@ -308,9 +340,8 @@ void AttEkf_UpdateAccel(AttEkf_t *e, const DroneState_t *state)
 
     const float dens = (e->in_flight ? ATT_EKF_ACC_FLIGHT_DEG : ATT_EKF_ACC_GROUND_DEG) * DEG2RAD;
     const float dt_acc = dt_or_nominal(state->dt_accel, 1.0f / (float)ACCEL_UPDATE_HZ);
-    const uint8_t force = (uint8_t)(e->acc_gate_run >= ATT_EKF_GATE_RUN_MAX);
-    const float R = dens * dens / dt_acc / ((w > ATT_EKF_W_MIN) ? w : ATT_EKF_W_MIN) *
-                    (force ? ATT_EKF_FORCE_R_SCALE : 1.0f);
+    const float lag = rate * ATT_EKF_ACC_LAG_S;
+    const float R = dens * dens / dt_acc / ((w > ATT_EKF_W_MIN) ? w : ATT_EKF_W_MIN) + lag * lag;
 
     float Pw[36];
     float dx[6] = {0};
@@ -320,15 +351,29 @@ void AttEkf_UpdateAccel(AttEkf_t *e, const DroneState_t *state)
     {
         const float h[6] = {C[3 + i], -C[i], 0.0f, 0.0f, 0.0f, 0.0f};
         const float nu0 = u[i] - C[6 + i];
-        nis += scalar_update(Pw, dx, h, nu0, R);
+        nis += scalar_update(Pw, dx, h, nu0, R, learn);
     }
     e->nis_acc = nis;
 
-    if ((nis > ATT_EKF_ACC_GATE) && (force == 0U))
+    if (nis > ATT_EKF_ACC_GATE)
     {
         e->acc_gate_run++;
         e->acc_gated++;
-        e->flags = (uint8_t)(flags | ATT_EKF_FLAG_ACC_GATED);
+        flags |= ATT_EKF_FLAG_ACC_GATED;
+        if ((e->acc_gate_run >= ATT_EKF_GATE_RUN_MAX) && e->stationary)
+        {
+            const float rr = atan2f(ay, az);
+            const float pp = atan2f(-ax, sqrtf(ay*ay + az*az));
+            q_from_euler(rr, pp, e->euler[2], e->q);
+            q_euler(e->q, e->euler);
+            const float va = ATT_EKF_REINIT_ANGLE_DEG * DEG2RAD;
+            const float vb = ATT_EKF_REINIT_BIAS_DPS * DEG2RAD;
+            reinit_block(e->P, 0, 2, va * va);
+            reinit_block(e->P, 3, 3, vb * vb);
+            e->acc_gate_run = 0U;
+            e->reinit_count++;
+        }
+        e->flags = flags;
         return;
     }
 
@@ -366,16 +411,25 @@ void AttEkf_UpdateMag(AttEkf_t *e, const DroneState_t *state)
     float Pw[36];
     float dx[6] = {0};
     memcpy(Pw, e->P, sizeof(Pw));
-    const uint8_t force = (uint8_t)(e->mag_gate_run >= ATT_EKF_GATE_RUN_MAG_MAX);
-    const float rm = sm * sm * (force ? ATT_EKF_FORCE_R_SCALE : 1.0f);
-    const float nis = scalar_update(Pw, dx, h, nu0, rm);
+    const float nis = scalar_update(Pw, dx, h, nu0, sm * sm, 0U);
     e->nis_mag = nis;
 
     uint8_t flags = (uint8_t)(e->flags & (uint8_t)~(ATT_EKF_FLAG_MAG_USED | ATT_EKF_FLAG_MAG_GATED));
-    if ((nis > ATT_EKF_MAG_GATE) && (force == 0U))
+    if (nis > ATT_EKF_MAG_GATE)
     {
         e->mag_gate_run++;
         e->mag_gated++;
+        if ((e->mag_gate_run >= ATT_EKF_GATE_RUN_MAG_MAX) && e->stationary)
+        {
+            q_from_euler(e->euler[0], e->euler[1], psi_mag, e->q);
+            q_euler(e->q, e->euler);
+            const float vy = ATT_EKF_REINIT_YAW_DEG * DEG2RAD;
+            const float vb = ATT_EKF_REINIT_BIAS_DPS * DEG2RAD;
+            reinit_block(e->P, 2, 1, vy * vy);
+            reinit_block(e->P, 5, 1, vb * vb);
+            e->mag_gate_run = 0U;
+            e->reinit_count++;
+        }
         e->flags = (uint8_t)(flags | ATT_EKF_FLAG_MAG_GATED);
         return;
     }
