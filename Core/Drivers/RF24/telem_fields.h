@@ -31,7 +31,7 @@ static const uint8_t TB_SIZES_17[16] = { 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 4, 2, 2, 
 static const uint8_t TB_SIZES_18[15] = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1 };
 static const uint8_t TB_SIZES_19[16] = { 2, 2, 2, 2, 2, 2, 4, 2, 2, 2, 1, 1, 1, 1, 2, 1 };
 static const uint8_t TB_SIZES_32[8] = { 2, 2, 2, 2, 2, 2, 2, 2 };
-static const uint8_t TB_SIZES_33[4] = { 2, 2, 2, 2 };
+static const uint8_t TB_SIZES_33[8] = { 2, 2, 2, 2, 2, 2, 2, 2 };
 static const uint8_t TB_SIZES_34[3] = { 2, 4, 2 };
 static const uint8_t TB_SIZES_35[6] = { 2, 4, 4, 4, 4, 1 };
 static const uint8_t TB_SIZES_36[11] = { 2, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1 };
@@ -53,7 +53,7 @@ static const TbGroupDef_t TB_GROUP_DEFS[TB_N_GROUPS] = {
     { 18U, TB_KIND_PERIODIC, 0U, 0U, 15U, 29U, TB_SIZES_18 },
     { 19U, TB_KIND_PERIODIC, 0U, 0U, 16U, 29U, TB_SIZES_19 },
     { 32U, TB_KIND_SENSOR, 1U, 0U, 8U, 16U, TB_SIZES_32 },
-    { 33U, TB_KIND_SENSOR, 1U, 0U, 4U, 8U, TB_SIZES_33 },
+    { 33U, TB_KIND_SENSOR, 1U, 0U, 8U, 16U, TB_SIZES_33 },
     { 34U, TB_KIND_SENSOR, 1U, 0U, 3U, 8U, TB_SIZES_34 },
     { 35U, TB_KIND_SENSOR, 1U, 0U, 6U, 19U, TB_SIZES_35 },
     { 36U, TB_KIND_SENSOR, 1U, 0U, 11U, 19U, TB_SIZES_36 },

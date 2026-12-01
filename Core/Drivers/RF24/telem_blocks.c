@@ -296,6 +296,10 @@ void TelemBlocks_OnMag(const IMU_Data_t *imu)
     g_mag.mag[0] = tb_i16(imu->mx, TB_MAG_SCALE);
     g_mag.mag[1] = tb_i16(imu->my, TB_MAG_SCALE);
     g_mag.mag[2] = tb_i16(imu->mz, TB_MAG_SCALE);
+    g_mag.mag_chip[0] = tb_i16(imu->mag_chip[0], TB_MAG_SCALE);
+    g_mag.mag_chip[1] = tb_i16(imu->mag_chip[1], TB_MAG_SCALE);
+    g_mag.mag_chip[2] = tb_i16(imu->mag_chip[2], TB_MAG_SCALE);
+    g_mag.cal_crc = IMU_MagCalCrc();
     tb_mark(TB_GRP_MAG);
 }
 

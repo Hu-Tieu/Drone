@@ -16,6 +16,97 @@ I2C_HandleTypeDef *hi2c3_IMU      = &hi2c3;
 static BMX160_t g_bmx160;
 static BMP388_t g_bmp388;
 
+/* ============================================================
+ *                    MAG CALIB (RAM)
+ * ============================================================ */
+typedef struct {
+    float off[3];
+    float m[9];
+    uint16_t crc;
+    uint8_t from_pc;
+} MagCal_t;
+
+static MagCal_t g_mag_cal[2];
+static volatile uint8_t g_mag_cal_idx = 0U;
+static uint8_t g_mag_cal_ready = 0U;
+
+static int16_t mag_cal_q(float v, float scale)
+{
+    const float r = roundf(v * scale);
+    return (int16_t)((r > 32767.0f) ? 32767.0f : ((r < -32768.0f) ? -32768.0f : r));
+}
+
+static uint16_t mag_cal_crc(const int16_t q[MAG_CAL_N_VALUES])
+{
+    uint16_t crc = 0U;
+    for (uint8_t i = 0U; i < MAG_CAL_N_VALUES; i++)
+    {
+        const uint16_t v = (uint16_t)q[i];
+        crc = (uint16_t)(crc * 31U + (v & 0xFFU));
+        crc = (uint16_t)(crc * 31U + (v >> 8));
+    }
+    return crc;
+}
+
+static void mag_cal_publish(const float off[3], const float m[9], uint16_t crc, uint8_t from_pc)
+{
+    const uint8_t next = (uint8_t)(g_mag_cal_idx ^ 1U);
+    MagCal_t *c = &g_mag_cal[next];
+    memcpy(c->off, off, sizeof(c->off));
+    memcpy(c->m, m, sizeof(c->m));
+    c->crc = crc;
+    c->from_pc = from_pc;
+    __DMB();
+    g_mag_cal_idx = next;
+}
+
+void IMU_MagCalDefault(void)
+{
+    const float off[3] = { MAG_OX, MAG_OY, MAG_OZ };
+    const float m[9] = { MAG_M11, MAG_M12, MAG_M13,
+                         MAG_M21, MAG_M22, MAG_M23,
+                         MAG_M31, MAG_M32, MAG_M33 };
+    int16_t q[MAG_CAL_N_VALUES];
+    for (uint8_t i = 0U; i < 3U; i++)
+        q[i] = mag_cal_q(off[i], MAG_CAL_OFFSET_SCALE);
+    for (uint8_t i = 0U; i < 9U; i++)
+        q[3U + i] = mag_cal_q(m[i], MAG_CAL_MATRIX_SCALE);
+    mag_cal_publish(off, m, mag_cal_crc(q), 0U);
+}
+
+uint8_t IMU_MagCalSet(const int16_t q[MAG_CAL_N_VALUES])
+{
+    float off[3];
+    float m[9];
+    for (uint8_t i = 0U; i < 3U; i++)
+    {
+        off[i] = (float)q[i] / MAG_CAL_OFFSET_SCALE;
+        if (fabsf(off[i]) > MAG_CAL_OFFSET_MAX_UT)
+            return 0U;
+    }
+    for (uint8_t i = 0U; i < 9U; i++)
+    {
+        m[i] = (float)q[3U + i] / MAG_CAL_MATRIX_SCALE;
+        const uint8_t diag = (uint8_t)((i % 4U) == 0U);
+        if ((diag != 0U) && ((m[i] < MAG_CAL_DIAG_MIN) || (m[i] > MAG_CAL_DIAG_MAX)))
+            return 0U;
+        if ((diag == 0U) && (fabsf(m[i]) > MAG_CAL_OFFDIAG_MAX))
+            return 0U;
+    }
+    mag_cal_publish(off, m, mag_cal_crc(q), 1U);
+    return 1U;
+}
+
+uint16_t IMU_MagCalCrc(void)
+{
+    return g_mag_cal[g_mag_cal_idx].crc;
+}
+
+uint8_t IMU_MagCalFromPc(void)
+{
+    return g_mag_cal[g_mag_cal_idx].from_pc;
+}
+
 typedef enum {
     IMU_REQ_NONE = 0,
     IMU_REQ_GYRO,
@@ -643,13 +734,18 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
     /* ============================================================
      *                         Axis swap
      * ============================================================ */
-    float mx = comp_x + MAG_OX;
-    float my = comp_y + MAG_OY;
-    float mz = comp_z + MAG_OZ;
+    const MagCal_t *cal = &g_mag_cal[g_mag_cal_idx];
+    imu_data->mag_chip[0] = comp_x;
+    imu_data->mag_chip[1] = comp_y;
+    imu_data->mag_chip[2] = comp_z;
 
-    float mx_cal = MAG_M11*mx + MAG_M12*my + MAG_M13*mz;
-    float my_cal = MAG_M21*mx + MAG_M22*my + MAG_M23*mz;
-    float mz_cal = MAG_M31*mx + MAG_M32*my + MAG_M33*mz;
+    float mx = comp_x + cal->off[0];
+    float my = comp_y + cal->off[1];
+    float mz = comp_z + cal->off[2];
+
+    float mx_cal = cal->m[0]*mx + cal->m[1]*my + cal->m[2]*mz;
+    float my_cal = cal->m[3]*mx + cal->m[4]*my + cal->m[5]*mz;
+    float mz_cal = cal->m[6]*mx + cal->m[7]*my + cal->m[8]*mz;
 
     imu_data->mx = my_cal;
     imu_data->my = mx_cal;
@@ -657,6 +753,11 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
 }
 
 void IMU_Init(void) {
+    if (g_mag_cal_ready == 0U)
+    {
+        IMU_MagCalDefault();
+        g_mag_cal_ready = 1U;
+    }
     Timebase_Init();
     IMU_InitBmx160();
     IMU_InitBmp388();
@@ -1031,6 +1132,9 @@ uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode)
         dst->mx = s->data.mx;
         dst->my = s->data.my;
         dst->mz = s->data.mz;
+        dst->mag_chip[0] = s->data.mag_chip[0];
+        dst->mag_chip[1] = s->data.mag_chip[1];
+        dst->mag_chip[2] = s->data.mag_chip[2];
     }
     if (mode != NULL)
     {

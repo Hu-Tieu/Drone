@@ -191,6 +191,11 @@ typedef struct __attribute__((packed))
 #define FILTER_BYPASS_ACK_CODE   18U
 #define FILTER_BYPASS_REJECT_ACK_CODE 19U
 
+#define RX_MAG_CAL_MAGIC         0x4D43U
+#define RX_MAG_CAL_FLAG_DEFAULT  0x0001U
+#define MAG_CAL_ACK_CODE         20U
+#define MAG_CAL_REJECT_ACK_CODE  21U
+
 #define RX_TELEM_CFG_MAGIC       0x4254U
 #define TELEM_CFG_ACK_CODE       16U
 #define TELEM_CFG_REJECT_ACK_CODE 17U

@@ -51,6 +51,8 @@ typedef struct __attribute__((packed))
 {
     uint16_t t01;
     int16_t  mag[3];
+    int16_t  mag_chip[3];
+    uint16_t cal_crc;
 } TbMag_t;
 
 typedef struct __attribute__((packed))
@@ -113,7 +115,7 @@ typedef struct __attribute__((packed))
 } TbContainer_t;
 
 _Static_assert(sizeof(TbImu_t) == 16, "TbImu size");
-_Static_assert(sizeof(TbMag_t) == 8, "TbMag size");
+_Static_assert(sizeof(TbMag_t) == 16, "TbMag size");
 _Static_assert(sizeof(TbBaro_t) == 8, "TbBaro size");
 _Static_assert(sizeof(TbGpsPos_t) == 19, "TbGpsPos size");
 _Static_assert(sizeof(TbGpsVel_t) == 19, "TbGpsVel size");

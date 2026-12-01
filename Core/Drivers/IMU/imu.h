@@ -43,6 +43,8 @@ typedef struct
     float my;
     float mz;
 
+    float mag_chip[3];
+
     float g_est;
 
     uint32_t t_cyc;
@@ -202,9 +204,9 @@ typedef struct {
  *                         MAG CALIB
  * ============================================================ */
 
-#define MAG_OX -7.27317214f
-#define MAG_OY 0.72604599f
-#define MAG_OZ 35.24629018f
+#define MAG_OX -0.96454115f
+#define MAG_OY 7.44533754f
+#define MAG_OZ 37.89715031f
 
 #define MAG_M11 1.0f
 #define MAG_M12 0.0f
@@ -217,6 +219,14 @@ typedef struct {
 #define MAG_M31 0.0f
 #define MAG_M32 0.0f
 #define MAG_M33 1.0f
+
+#define MAG_CAL_N_VALUES      12U
+#define MAG_CAL_OFFSET_SCALE  100.0f
+#define MAG_CAL_MATRIX_SCALE  10000.0f
+#define MAG_CAL_OFFSET_MAX_UT 250.0f
+#define MAG_CAL_DIAG_MIN      0.5f
+#define MAG_CAL_DIAG_MAX      2.0f
+#define MAG_CAL_OFFDIAG_MAX   0.5f
 
 /* ============================================================
  *                    FUNCTION PROTOTYPES
@@ -231,6 +241,10 @@ void IMU_ReadAccel(IMU_Data_t *imu_data);
 void IMU_ReadMag(IMU_Data_t *imu_data);
 void IMU_ReadMagBlocking(IMU_Data_t *imu_data);
 void IMU_CalibAccel(IMU_Data_t *imu);
+uint8_t IMU_MagCalSet(const int16_t q[MAG_CAL_N_VALUES]);
+void IMU_MagCalDefault(void);
+uint16_t IMU_MagCalCrc(void);
+uint8_t IMU_MagCalFromPc(void);
 HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag);
 uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode);
 

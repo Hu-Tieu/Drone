@@ -530,6 +530,30 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return (ok != 0U);
         }
 
+        if (pkt.values[0] == (int16_t)RX_MAG_CAL_MAGIC)
+        {
+            const SystemMode_t m = FlightMode_Get();
+            uint8_t ok = (uint8_t)((m == SYSTEM_MODE_SAFETY) || (m == SYSTEM_MODE_SAFETY1) ||
+                                   (m == SYSTEM_MODE_DEBUG));
+            if (ok != 0U)
+            {
+                if (((uint16_t)pkt.values[1U + MAG_CAL_N_VALUES] & RX_MAG_CAL_FLAG_DEFAULT) != 0U)
+                {
+                    IMU_MagCalDefault();
+                }
+                else
+                {
+                    int16_t q[MAG_CAL_N_VALUES];
+                    memcpy(q, (const uint8_t *)&pkt + offsetof(RxResetSensors_t, values) + sizeof(int16_t),
+                           sizeof(q));
+                    ok = IMU_MagCalSet(q);
+                }
+            }
+            g_last_pid_code = (ok != 0U) ? MAG_CAL_ACK_CODE : MAG_CAL_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
         if (pkt.values[0] == (int16_t)RX_TELEM_CFG_MAGIC)
         {
             const uint16_t fn = (uint16_t)pkt.values[2];
