@@ -1,0 +1,470 @@
+#include "telem_blocks.h"
+#include "rf24.h"
+#include "main.h"
+#include "1_Estimation/sensor_prefilter.h"
+#include <string.h>
+
+/* ============================================================
+ *                         STATE
+ * ============================================================ */
+typedef struct {
+    const TbGroupDef_t *def;
+    uint32_t mask;
+    uint8_t rate;
+    uint8_t size;
+    uint8_t pending;
+    uint8_t counter;
+    uint8_t decim;
+} TbEntry_t;
+
+static TbEntry_t g_entries[TB_MAX_GROUPS];
+static uint8_t g_n_entries = 0U;
+static TbEntry_t g_stage[TB_MAX_GROUPS];
+static uint8_t g_stage_n = 0U;
+static uint8_t g_profile = TB_PROFILE_LEGACY;
+static uint8_t g_cfg_count = 0U;
+static uint16_t g_cfg_crc = 0U;
+
+static TbImu_t g_imu_q[TB_IMU_QUEUE];
+static uint8_t g_imu_head = 0U;
+static uint8_t g_imu_count = 0U;
+static uint8_t g_imu_queue_max = 0U;
+static float g_gyro_sum[3];
+static uint8_t g_gyro_n = 0U;
+
+static TbMag_t g_mag;
+static TbBaro_t g_baro;
+static TbGpsPos_t g_gps_pos;
+static TbGpsVel_t g_gps_vel;
+static TbTof_t g_tof;
+static uint32_t g_last_gps_count = 0xFFFFFFFFU;
+
+static uint16_t g_imu_dropped = 0U;
+static uint16_t g_sample_overwritten = 0U;
+static uint16_t g_record_deferred = 0U;
+static uint16_t g_frames_built = 0U;
+
+/* ============================================================
+ *                        HELPERS
+ * ============================================================ */
+static uint16_t tb_now01(void)
+{
+    uint32_t ms, val;
+    do {
+        ms = HAL_GetTick();
+        val = SysTick->VAL;
+    } while (ms != HAL_GetTick());
+    const uint32_t load = SysTick->LOAD + 1U;
+    const uint32_t frac = ((load - 1U - val) * 10U) / load;
+    return (uint16_t)(ms * 10U + frac);
+}
+
+static uint16_t tb_time01_from_cyc(uint32_t t_cyc)
+{
+    const uint32_t cyc_per_01ms = SystemCoreClock / 10000U;
+    const uint32_t age = (DWT->CYCCNT - t_cyc) / cyc_per_01ms;
+    return (uint16_t)(tb_now01() - (uint16_t)age);
+}
+
+static int16_t tb_i16(float v, float scale)
+{
+    float s = v * scale;
+    if (s > 32767.0f) s = 32767.0f;
+    if (s < -32768.0f) s = -32768.0f;
+    return (int16_t)s;
+}
+
+static uint16_t tb_u16(uint32_t v)
+{
+    return (v > 65535U) ? 65535U : (uint16_t)v;
+}
+
+static int16_t tb_i16_i32(int32_t v)
+{
+    if (v > 32767) return 32767;
+    if (v < -32768) return -32768;
+    return (int16_t)v;
+}
+
+static void tb_inc(uint16_t *c)
+{
+    if (*c < 0xFFFFU)
+        (*c)++;
+}
+
+static const TbGroupDef_t *tb_def(uint8_t id)
+{
+    for (uint8_t i = 0U; i < TB_N_GROUPS; i++)
+        if (TB_GROUP_DEFS[i].id == id)
+            return &TB_GROUP_DEFS[i];
+    return NULL;
+}
+
+static TbEntry_t *tb_find(uint8_t id)
+{
+    for (uint8_t i = 0U; i < g_n_entries; i++)
+        if (g_entries[i].def->id == id)
+            return &g_entries[i];
+    return NULL;
+}
+
+static uint32_t tb_forced_mask(const TbGroupDef_t *d)
+{
+    if (d->full_only != 0U)
+        return (d->n_fields >= 32U) ? 0xFFFFFFFFU : ((1UL << d->n_fields) - 1UL);
+    return (d->has_time != 0U) ? 1UL : 0UL;
+}
+
+static uint8_t tb_record_size(const TbGroupDef_t *d, uint32_t mask)
+{
+    uint8_t n = 0U;
+    for (uint8_t i = 0U; i < d->n_fields; i++)
+        if ((mask >> i) & 1UL)
+            n = (uint8_t)(n + d->sizes[i]);
+    return n;
+}
+
+static uint8_t tb_pack_fields(const TbGroupDef_t *d, uint32_t mask, const uint8_t *src, uint8_t *dst)
+{
+    uint8_t off = 0U;
+    uint8_t len = 0U;
+    for (uint8_t i = 0U; i < d->n_fields; i++)
+    {
+        const uint8_t sz = d->sizes[i];
+        if ((mask >> i) & 1UL)
+        {
+            memcpy(&dst[len], &src[off], sz);
+            len = (uint8_t)(len + sz);
+        }
+        off = (uint8_t)(off + sz);
+    }
+    return len;
+}
+
+static uint8_t tb_take(TbEntry_t *e)
+{
+    if (e == NULL)
+        return 0U;
+    const uint8_t n = (e->rate == 0U) ? 1U : e->rate;
+    e->decim++;
+    if (e->decim >= n)
+    {
+        e->decim = 0U;
+        return 1U;
+    }
+    return 0U;
+}
+
+static uint16_t tb_cfg_crc(const TbEntry_t *t, uint8_t n)
+{
+    uint16_t crc = 0U;
+    for (uint8_t i = 0U; i < n; i++)
+    {
+        const uint8_t b[6] = { t[i].def->id, t[i].rate,
+                               (uint8_t)(t[i].mask & 0xFFU), (uint8_t)((t[i].mask >> 8) & 0xFFU),
+                               (uint8_t)((t[i].mask >> 16) & 0xFFU), (uint8_t)((t[i].mask >> 24) & 0xFFU) };
+        for (uint8_t k = 0U; k < 6U; k++)
+            crc = (uint16_t)(crc * 31U + b[k]);
+    }
+    return crc;
+}
+
+/* ============================================================
+ *                      CONFIGURATION
+ * ============================================================ */
+uint8_t TelemBlocks_ConfigChunk(uint8_t profile, uint8_t flags, uint8_t n, const int16_t *vals)
+{
+    if ((profile > TB_PROFILE_BLOCKS) || (n > TB_ENTRIES_PER_CMD) || ((n > 0U) && (vals == NULL)))
+        return 0U;
+
+    if ((flags & TB_CFG_FLAG_CLEAR) != 0U)
+        g_stage_n = 0U;
+
+    for (uint8_t i = 0U; i < n; i++)
+    {
+        const uint16_t head = (uint16_t)vals[3U * i];
+        const uint32_t mask = (uint32_t)(uint16_t)vals[3U * i + 1U] |
+                              ((uint32_t)(uint16_t)vals[3U * i + 2U] << 16);
+        const TbGroupDef_t *d = tb_def((uint8_t)(head >> 8));
+        if (d == NULL)
+            return 0U;
+        const uint32_t valid = (d->n_fields >= 32U) ? 0xFFFFFFFFU : ((1UL << d->n_fields) - 1UL);
+        const uint32_t m = (mask & valid) | tb_forced_mask(d);
+        const uint8_t size = tb_record_size(d, m);
+        if ((size == 0U) || (size > TB_RECORD_MAX))
+            return 0U;
+
+        uint8_t slot = g_stage_n;
+        for (uint8_t j = 0U; j < g_stage_n; j++)
+            if (g_stage[j].def == d)
+                slot = j;
+        if (slot >= TB_MAX_GROUPS)
+            return 0U;
+        g_stage[slot].def = d;
+        g_stage[slot].mask = m;
+        g_stage[slot].rate = (uint8_t)(head & 0xFFU);
+        g_stage[slot].size = size;
+        g_stage[slot].pending = 0U;
+        g_stage[slot].counter = 0U;
+        g_stage[slot].decim = 0U;
+        if (slot == g_stage_n)
+            g_stage_n++;
+    }
+
+    if ((flags & TB_CFG_FLAG_COMMIT) != 0U)
+    {
+        memcpy(g_entries, g_stage, sizeof(TbEntry_t) * g_stage_n);
+        g_n_entries = (profile == TB_PROFILE_BLOCKS) ? g_stage_n : 0U;
+        g_profile = profile;
+        g_cfg_count++;
+        g_cfg_crc = tb_cfg_crc(g_entries, g_n_entries);
+        g_imu_count = 0U;
+        g_imu_head = 0U;
+        g_imu_queue_max = 0U;
+        g_gyro_n = 0U;
+        g_gyro_sum[0] = g_gyro_sum[1] = g_gyro_sum[2] = 0.0f;
+        g_imu_dropped = g_sample_overwritten = g_record_deferred = 0U;
+    }
+    return 1U;
+}
+
+uint8_t TelemBlocks_Profile(void)
+{
+    return g_profile;
+}
+
+/* ============================================================
+ *                     SAMPLE CAPTURE
+ * ============================================================ */
+static void tb_mark(uint8_t id)
+{
+    TbEntry_t *e = tb_find(id);
+    if (e == NULL)
+        return;
+    if (e->pending)
+        tb_inc(&g_sample_overwritten);
+    e->pending = 1U;
+}
+
+void TelemBlocks_OnGyro(const IMU_Data_t *imu)
+{
+    if (g_profile != TB_PROFILE_BLOCKS)
+        return;
+    g_gyro_sum[0] += imu->gx;
+    g_gyro_sum[1] += imu->gy;
+    g_gyro_sum[2] += imu->gz;
+    g_gyro_n++;
+}
+
+void TelemBlocks_OnAccel(const IMU_Data_t *imu)
+{
+    if (g_profile != TB_PROFILE_BLOCKS)
+        return;
+    const float n = (g_gyro_n > 0U) ? (float)g_gyro_n : 1.0f;
+    const float gm[3] = { g_gyro_sum[0] / n, g_gyro_sum[1] / n, g_gyro_sum[2] / n };
+    g_gyro_sum[0] = g_gyro_sum[1] = g_gyro_sum[2] = 0.0f;
+    g_gyro_n = 0U;
+
+    if (tb_take(tb_find(TB_GRP_IMU)) == 0U)
+        return;
+
+    if (g_imu_count >= TB_IMU_QUEUE)
+    {
+        g_imu_head = (uint8_t)((g_imu_head + 1U) % TB_IMU_QUEUE);
+        g_imu_count--;
+        tb_inc(&g_imu_dropped);
+    }
+    TbImu_t *s = &g_imu_q[(g_imu_head + g_imu_count) % TB_IMU_QUEUE];
+    s->t01 = tb_time01_from_cyc(imu->t_cyc);
+    s->acc[0] = tb_i16(imu->ax, TB_IMU_ACC_SCALE);
+    s->acc[1] = tb_i16(imu->ay, TB_IMU_ACC_SCALE);
+    s->acc[2] = tb_i16(imu->az, TB_IMU_ACC_SCALE);
+    s->gyro[0] = tb_i16(gm[0], TB_IMU_GYRO_SCALE);
+    s->gyro[1] = tb_i16(gm[1], TB_IMU_GYRO_SCALE);
+    s->gyro[2] = tb_i16(gm[2], TB_IMU_GYRO_SCALE);
+    s->temp = tb_i16(imu->temp_c, TB_TEMP_SCALE);
+    g_imu_count++;
+    if (g_imu_count > g_imu_queue_max)
+        g_imu_queue_max = g_imu_count;
+}
+
+void TelemBlocks_OnMag(const IMU_Data_t *imu)
+{
+    if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_MAG)) == 0U))
+        return;
+    g_mag.t01 = tb_time01_from_cyc(imu->t_cyc);
+    g_mag.mag[0] = tb_i16(imu->mx, TB_MAG_SCALE);
+    g_mag.mag[1] = tb_i16(imu->my, TB_MAG_SCALE);
+    g_mag.mag[2] = tb_i16(imu->mz, TB_MAG_SCALE);
+    tb_mark(TB_GRP_MAG);
+}
+
+void TelemBlocks_OnBaro(const Baro_Data_t *baro)
+{
+    if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_BARO)) == 0U))
+        return;
+    g_baro.t01 = tb_now01();
+    g_baro.pressure_pa = baro->pressure;
+    g_baro.temp = tb_i16(baro->temperature, TB_TEMP_SCALE);
+    tb_mark(TB_GRP_BARO);
+}
+
+void TelemBlocks_OnGps(const GPS_Data_t *g)
+{
+    if ((g_profile != TB_PROFILE_BLOCKS) || (g->update_count == g_last_gps_count))
+        return;
+    g_last_gps_count = g->update_count;
+    const uint16_t t01 = tb_now01();
+    const uint8_t ucnt = (uint8_t)(g->update_count & 0xFFU);
+
+    if (tb_take(tb_find(TB_GRP_GPS_POS)) != 0U)
+    {
+        g_gps_pos.t01 = t01;
+        g_gps_pos.itow_ms = g->itow_ms;
+        g_gps_pos.lat_e7 = g->lat_e7;
+        g_gps_pos.lon_e7 = g->lon_e7;
+        g_gps_pos.hmsl_mm = g->hmsl_mm;
+        g_gps_pos.update_count = ucnt;
+        tb_mark(TB_GRP_GPS_POS);
+    }
+    if (tb_take(tb_find(TB_GRP_GPS_VEL)) != 0U)
+    {
+        g_gps_vel.t01 = t01;
+        g_gps_vel.update_count = ucnt;
+        g_gps_vel.vel_mm_s[0] = tb_i16_i32(g->vel_n_mm_s);
+        g_gps_vel.vel_mm_s[1] = tb_i16_i32(g->vel_e_mm_s);
+        g_gps_vel.vel_mm_s[2] = tb_i16_i32(g->vel_d_mm_s);
+        g_gps_vel.h_acc_mm = tb_u16(g->h_acc_mm);
+        g_gps_vel.v_acc_mm = tb_u16(g->v_acc_mm);
+        g_gps_vel.s_acc_mm_s = tb_u16(g->s_acc_mm_s);
+        g_gps_vel.pdop_x100 = g->pdop_x100;
+        g_gps_vel.num_sv = g->num_sv;
+        g_gps_vel.fix = (uint8_t)((g->fix_type & TELEM_GPS_FIX_TYPE_MASK) |
+                                  (g->fix_ok ? TELEM_GPS_FIX_OK : 0U) |
+                                  (g->llh_valid ? TELEM_GPS_LLH_VALID : 0U));
+        tb_mark(TB_GRP_GPS_VEL);
+    }
+}
+
+void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq)
+{
+    if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_TOF)) == 0U))
+        return;
+    g_tof.t01 = tb_now01();
+    g_tof.distance_mm = distance_mm;
+    g_tof.sample_seq = sample_seq;
+    tb_mark(TB_GRP_TOF);
+}
+
+/* ============================================================
+ *                         PACKING
+ * ============================================================ */
+typedef struct {
+    TbContainer_t *c;
+    uint8_t used[TB_CONTAINERS];
+} TbPacker_t;
+
+static uint8_t tb_put(TbPacker_t *p, const TbEntry_t *e, const void *src)
+{
+    for (uint8_t k = 0U; k < TB_CONTAINERS; k++)
+    {
+        if ((uint8_t)(p->used[k] + 1U + e->size) <= TB_PAYLOAD_BYTES)
+        {
+            uint8_t *dst = &p->c[k].data[p->used[k]];
+            dst[0] = e->def->id;
+            (void)tb_pack_fields(e->def, e->mask, (const uint8_t *)src, &dst[1]);
+            p->used[k] = (uint8_t)(p->used[k] + 1U + e->size);
+            return 1U;
+        }
+    }
+    tb_inc(&g_record_deferred);
+    return 0U;
+}
+
+static const void *tb_sensor_src(uint8_t id)
+{
+    switch (id)
+    {
+    case TB_GRP_MAG:     return &g_mag;
+    case TB_GRP_BARO:    return &g_baro;
+    case TB_GRP_GPS_POS: return &g_gps_pos;
+    case TB_GRP_GPS_VEL: return &g_gps_vel;
+    case TB_GRP_TOF:     return &g_tof;
+    default:             return NULL;
+    }
+}
+
+static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, TbLegacyBuilder_t legacy)
+{
+    if (e->def->id == TB_GRP_STAT)
+    {
+        TbStat_t s;
+        s.t01 = tb_now01();
+        s.profile = g_profile;
+        s.n_groups = g_n_entries;
+        s.cfg_count = g_cfg_count;
+        s.imu_queue_max = g_imu_queue_max;
+        s.imu_dropped = g_imu_dropped;
+        s.sample_overwritten = g_sample_overwritten;
+        s.record_deferred = g_record_deferred;
+        s.frames_built = g_frames_built;
+        s.cfg_crc = g_cfg_crc;
+        s.filter_bypass = Prefilter_GetBypass();
+        return tb_put(p, e, &s);
+    }
+    if (legacy == NULL)
+        return 1U;
+    uint8_t tmp[32];
+    memset(tmp, 0, sizeof(tmp));
+    if (legacy(e->def->id, tmp, seq) == 0U)
+        return 1U;
+    return tb_put(p, e, &tmp[3]);
+}
+
+void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,
+                      const ControlSystem_t *sys, TbLegacyBuilder_t legacy)
+{
+    TbPacker_t p = { .c = out, .used = { 0U, 0U } };
+    for (uint8_t k = 0U; k < TB_CONTAINERS; k++)
+    {
+        memset(&out[k], 0, sizeof(TbContainer_t));
+        out[k].id = TB_CONTAINER_ID;
+        out[k].seq_lo = (uint8_t)(seq & 0xFFU);
+    }
+    g_frames_built++;
+    if (sys == NULL)
+        return;
+
+    for (uint8_t i = 0U; i < g_n_entries; i++)
+    {
+        TbEntry_t *e = &g_entries[i];
+        if (e->def->id == TB_GRP_IMU)
+        {
+            while (g_imu_count > 0U)
+            {
+                if (tb_put(&p, e, &g_imu_q[g_imu_head]) == 0U)
+                    break;
+                g_imu_head = (uint8_t)((g_imu_head + 1U) % TB_IMU_QUEUE);
+                g_imu_count--;
+            }
+        }
+        else if (e->def->kind == TB_KIND_SENSOR)
+        {
+            const void *src = tb_sensor_src(e->def->id);
+            if ((e->pending != 0U) && (src != NULL) && (tb_put(&p, e, src) != 0U))
+                e->pending = 0U;
+        }
+        else
+        {
+            const uint8_t n = (e->rate == 0U) ? 1U : e->rate;
+            e->counter++;
+            if (e->counter >= n)
+            {
+                e->counter = 0U;
+                e->pending = 1U;
+            }
+            if ((e->pending != 0U) && (tb_put_periodic(&p, e, seq, legacy) != 0U))
+                e->pending = 0U;
+        }
+    }
+}

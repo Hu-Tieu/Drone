@@ -6,8 +6,10 @@
 #include "main.h"
 #include "PWM/PWM.h"
 #include "RF24/rf24.h"
+#include "RF24/telem_blocks.h"
 #include "TOF/tof.h"
 #include "Battery/battery.h"
+#include "5_Supervisor/debug_mode.h"
 #include <string.h>
 #include <math.h>
 
@@ -101,6 +103,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     gyro_pipeline_count++;
 
     Prefilter_ApplyTempComp(sys, imu_mode);
+    TelemBlocks_OnGyro(&sys->sensor.imu);
 
     sys->state.dt_gyro = loop_clock_dt(&clk_gyro, t_sample, 1.0f / (float)GYRO_UPDATE_HZ);
     if (sys->state.dt_gyro > IMU_GAP_RATIO / (float)GYRO_UPDATE_HZ)
@@ -162,6 +165,11 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
         if ((FlightMode_Get() == SYSTEM_MODE_TEST) && (PWM_MotorTest_Run(HAL_GetTick()) != 0U))
         {
         }
+        else if (FlightMode_Get() == SYSTEM_MODE_DEBUG)
+        {
+            DebugMode_Run(&sys->signals.u_esc, sys->state.dt_rate, HAL_GetTick(), BatteryMonitor_IsLow());
+            MotorOutput_Write(&sys->signals.u_esc);
+        }
         else if (FlightMode_Get() == SYSTEM_MODE_TEST)
         {
             float raw_thrust = sys->sensor.ibus.channel[2];
@@ -214,6 +222,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (imu_mode >= 1U) {
         sys->state.dt_accel = loop_clock_dt(&clk_accel, t_sample, 1.0f / (float)ACCEL_UPDATE_HZ);
 
+        TelemBlocks_OnAccel(&sys->sensor.imu);
         Prefilter_Accel(&sys->sensor, &sys->state, &sys->accel_lpf);
         {
             const float dx = sys->sensor.imu.ax - (sys->state.accel_body.x + sys->state.accel_offset.x);
@@ -270,6 +279,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
         IMU_ReadBaro(&sys->sensor.baro);
+        TelemBlocks_OnBaro(&sys->sensor.baro);
         Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);
     }
      /* ============================================================
@@ -277,6 +287,8 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
       * ============================================================ */
     if (imu_mode == 2U)
     {
+        DebugMode_MagSample();
+        TelemBlocks_OnMag(&sys->sensor.imu);
         Prefilter_Mag(&sys->sensor, &sys->state, &sys->mag_lpf);
         Attitude_Update(&sys->state, &sys->estimator, MAG_ANGLE);
         AttEkf_UpdateMag(&sys->att_ekf, &sys->state);
@@ -318,7 +330,10 @@ static void handle_receiver(SchedulerContext_t *ctx) {
 static void handle_gps(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     if (GPS_Process(&sys->sensor.gps) != 0U)
+    {
         GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(FlightMode_Get() >= SYSTEM_MODE_TEST));
+        TelemBlocks_OnGps(&sys->sensor.gps);
+    }
 }
 
 static void handle_tof(SchedulerContext_t *ctx) {
@@ -334,6 +349,7 @@ static void handle_tof(SchedulerContext_t *ctx) {
     tof_sample_sequence = (uint16_t)(epoch | sample_count |
         (sample_valid != 0U ? 0x8000U : 0U));
     sys->sensor.distance = tof_last_distance_mm;
+    TelemBlocks_OnTof((int16_t)tof_last_distance_mm, tof_sample_sequence);
 }
 
 static void handle_lower(SchedulerContext_t *ctx) {

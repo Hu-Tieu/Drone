@@ -31,7 +31,7 @@ void Setpoint_FromReceiver(DroneSensor_t *sensor, ControlSignals_t *signals, Sys
         return;
     }
 
-    if (mode == SYSTEM_MODE_SAFETY) {
+    if ((mode == SYSTEM_MODE_SAFETY) || (mode == SYSTEM_MODE_DEBUG)) {
         signals->thrust_sp = 0.0f;
         signals->thrust_manual = 0.0f;
         signals->throttle_stick = 0.0f;

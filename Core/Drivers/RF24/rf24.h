@@ -183,6 +183,18 @@ typedef struct __attribute__((packed))
 #define MOTOR_TEST_ACK_CODE      11U
 #define MOTOR_CMD_REJECT_ACK_CODE 12U
 
+#define RX_DEBUG_MOTOR_MAGIC     0x4444U
+#define DEBUG_MOTOR_ACK_CODE     3U
+#define DEBUG_MOTOR_RX_SCALE     1000.0f
+
+#define RX_FILTER_BYPASS_MAGIC   0x4642U
+#define FILTER_BYPASS_ACK_CODE   18U
+#define FILTER_BYPASS_REJECT_ACK_CODE 19U
+
+#define RX_TELEM_CFG_MAGIC       0x4254U
+#define TELEM_CFG_ACK_CODE       16U
+#define TELEM_CFG_REJECT_ACK_CODE 17U
+
 #define RX_GPS_CONFIG_MAGIC      0x4743U
 #define GPS_CFG_FLAG_RECEIVER    0x0001U
 #define GPS_CONFIG_ACK_CODE      14U
@@ -223,6 +235,14 @@ typedef struct
 #define TELEM_ID_GPS_DEBUG 7U
 #define TELEM_ID_GPS_COV  8U
 #define TELEM_ID_ATT_EKF  9U
+#define TELEM_ID_DBG_A    17U
+#define TELEM_ID_DBG_B    18U
+#define TELEM_ID_DBG_C    19U
+
+#define TELEM_DBG_DUTY_SCALE     1000.0f
+#define TELEM_DBG_TARGET_SCALE   250.0f
+#define TELEM_DBG_ACC_SCALE      400.0f
+#define TELEM_DBG_GYRO_SCALE     900.0f
 
 #define TELEM_EKF_BIAS_SCALE             100000.0f
 #define TELEM_EKF_SIGMA_SCALE            100000.0f
@@ -527,6 +547,72 @@ typedef struct __attribute__((packed))
     uint8_t  ekf_reinit_count;
 } Packet9_t;
 
+/* ============================================================
+ *          DEBUG MODE - DBG A/B/C (32 BYTE, moi burst)
+ * ============================================================ */
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;
+    uint16_t sequence;
+    uint16_t drone_tick_ms;
+    uint8_t  mode;
+    uint8_t  dbg_flags;
+    uint8_t  ack_code;
+    uint16_t ack_seq16;
+
+    uint16_t duty[4];
+    uint16_t battery_mv;
+
+    float    baro_pa;
+    int16_t  baro_temp;
+    uint16_t baro_seq;
+
+    uint16_t hb_age_ms;
+    uint8_t  imu_gap_count;
+    uint8_t  cmd_count;
+} PacketDbgA_t;
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;
+    uint16_t sequence;
+
+    int16_t  mag_raw[3];
+    uint16_t mag_seq;
+
+    int16_t  accel_raw[3];
+    int16_t  gyro_raw[3];
+    int16_t  imu_temp;
+
+    int16_t  distance;
+    uint16_t tof_sample_sequence;
+    uint16_t rf_max_rt;
+    uint8_t  reserved;
+} PacketDbgB_t;
+
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;
+    uint16_t sequence;
+
+    int16_t  euler[3];
+    int16_t  mag_filt[3];
+    float    baro_filt;
+    int16_t  accel_body[3];
+
+    uint8_t  duty_target[4];
+    uint16_t status_flags;
+    uint8_t  reserved;
+} PacketDbgC_t;
+
+typedef struct __attribute__((packed))
+{
+    PacketDbgA_t a;
+    PacketDbgB_t b;
+    PacketDbgC_t c;
+} DebugFrame96_t;
+
 typedef union
 {
     Packet3_t gps;
@@ -560,6 +646,10 @@ _Static_assert(sizeof(Packet7_t) == 32, "Packet7 size error");
 _Static_assert(sizeof(Packet8_t) == 32, "Packet8 size error");
 _Static_assert(sizeof(TelemetrySlot_t) == 32, "Slot size error");
 _Static_assert(sizeof(TelemetryFrame96_t) == 96, "Frame size error");
+_Static_assert(sizeof(PacketDbgA_t) == 32, "PacketDbgA size error");
+_Static_assert(sizeof(PacketDbgB_t) == 32, "PacketDbgB size error");
+_Static_assert(sizeof(PacketDbgC_t) == 32, "PacketDbgC size error");
+_Static_assert(sizeof(DebugFrame96_t) == 96, "Debug frame size error");
 _Static_assert(sizeof(RxPidRateAngle_t) == 42, "RxPidRateAngle size error");
 _Static_assert(sizeof(RxPidPosVel_t) == 42, "RxPidPosVel size error");
 _Static_assert(sizeof(RxResetSensors_t) == 42, "RxResetSensors size error");

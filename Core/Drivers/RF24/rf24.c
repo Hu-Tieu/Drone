@@ -5,7 +5,11 @@
 #include "IMU/accel_offset.h"
 #include "IMU/imu.h"
 #include "PWM/PWM.h"
+#include "5_Supervisor/debug_mode.h"
+#include "telem_blocks.h"
+#include "1_Estimation/sensor_prefilter.h"
 #include <string.h>
+#include <stddef.h>
 #include <math.h>
 extern SPI_HandleTypeDef hspi1;
 
@@ -500,6 +504,46 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return (ok != 0U);
         }
 
+        if (pkt.values[0] == (int16_t)RX_DEBUG_MOTOR_MAGIC)
+        {
+            float duty[4];
+            for (uint8_t i = 0U; i < 4U; i++)
+            {
+                duty[i] = (float)pkt.values[1U + i] / DEBUG_MOTOR_RX_SCALE;
+            }
+            const uint8_t ok = (uint8_t)((FlightMode_Get() == SYSTEM_MODE_DEBUG) &&
+                                         (DebugMode_Command(duty, HAL_GetTick()) != 0U));
+            g_last_pid_code = (ok != 0U) ? DEBUG_MOTOR_ACK_CODE : MOTOR_CMD_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
+        if (pkt.values[0] == (int16_t)RX_FILTER_BYPASS_MAGIC)
+        {
+            const SystemMode_t m = FlightMode_Get();
+            const uint8_t ok = (uint8_t)((m == SYSTEM_MODE_SAFETY) || (m == SYSTEM_MODE_SAFETY1) ||
+                                         (m == SYSTEM_MODE_DEBUG));
+            if (ok != 0U)
+                Prefilter_SetBypass((uint8_t)pkt.values[1]);
+            g_last_pid_code = (ok != 0U) ? FILTER_BYPASS_ACK_CODE : FILTER_BYPASS_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
+        if (pkt.values[0] == (int16_t)RX_TELEM_CFG_MAGIC)
+        {
+            const uint16_t fn = (uint16_t)pkt.values[2];
+            int16_t vals[3U * TB_ENTRIES_PER_CMD];
+            memcpy(vals, (const uint8_t *)&pkt + offsetof(RxResetSensors_t, values) + 3U * sizeof(int16_t),
+                   sizeof(vals));
+            const uint8_t ok = (uint8_t)((pkt.values[1] >= 0) &&
+                                         (TelemBlocks_ConfigChunk((uint8_t)pkt.values[1], (uint8_t)(fn >> 8),
+                                                                  (uint8_t)(fn & 0xFFU), vals) != 0U));
+            g_last_pid_code = (ok != 0U) ? TELEM_CFG_ACK_CODE : TELEM_CFG_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
         if (pkt.values[0] == (int16_t)RX_MOTOR_TEST_MAGIC)
         {
             const float duty = (float)pkt.values[3] / 1000.0f;
@@ -716,7 +760,7 @@ static void build_state(Packet1_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->id = TELEM_ID_STATE;
     p->sequence = seq;
     p->status_flags = build_status_flags(sys);
-    p->ack_code = (uint8_t)(g_last_pid_code & 0x0Fu);
+    p->ack_code = g_last_pid_code;
     p->ack_seq16 = g_last_pid_seq16;
     p->mode = (uint8_t)FlightMode_Get();
     p->drone_tick_ms = (uint16_t)(HAL_GetTick() & 0xFFFFU);
@@ -1084,6 +1128,130 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
     }
 }
 
+/* ============================================================
+ *                     DEBUG MODE FRAME
+ * ============================================================ */
+static uint16_t f32_to_u16_scaled(float v, float scale)
+{
+    return f32_to_u16_sat(v * scale);
+}
+
+static void buildDebugFrame(DebugFrame96_t *frame, uint16_t seq)
+{
+    const ControlSystem_t *sys = g_rf24_sys;
+    const uint32_t now_ms = HAL_GetTick();
+    PacketDbgA_t *a = &frame->a;
+    PacketDbgB_t *b = &frame->b;
+    PacketDbgC_t *c = &frame->c;
+
+    memset(frame, 0, sizeof(*frame));
+    a->id = TELEM_ID_DBG_A;
+    b->id = TELEM_ID_DBG_B;
+    c->id = TELEM_ID_DBG_C;
+    a->sequence = seq;
+    b->sequence = seq;
+    c->sequence = seq;
+
+    a->drone_tick_ms = (uint16_t)(now_ms & 0xFFFFU);
+    a->mode = (uint8_t)FlightMode_Get();
+    a->dbg_flags = DebugMode_Flags();
+    a->ack_code = g_last_pid_code;
+    a->ack_seq16 = g_last_pid_seq16;
+    for (uint8_t i = 0U; i < 4U; i++)
+    {
+        a->duty[i] = f32_to_u16_scaled(DebugMode_Applied(i), TELEM_DBG_DUTY_SCALE);
+        c->duty_target[i] = (uint8_t)f32_to_u16_scaled(DebugMode_Target(i), TELEM_DBG_TARGET_SCALE);
+    }
+    a->hb_age_ms = DebugMode_HeartbeatAgeMs(now_ms);
+    a->imu_gap_count = Scheduler_GetImuGapCount();
+    a->cmd_count = DebugMode_CommandCount();
+    b->mag_seq = DebugMode_MagSeq();
+    b->tof_sample_sequence = tof_sample_sequence;
+    b->rf_max_rt = g_rf_max_rt_count;
+    c->status_flags = build_status_flags(sys);
+    if (sys == NULL)
+        return;
+
+    {
+        const float mv = sys->sensor.battery * 1000.0f + 0.5f;
+        a->battery_mv = (uint16_t)((mv > 65535.0f) ? 65535.0f : ((mv < 0.0f) ? 0.0f : mv));
+    }
+    a->baro_pa = sys->sensor.baro.pressure;
+    a->baro_temp = f32_to_i16(sys->sensor.baro.temperature, TELEM_TEMP_SCALE);
+    a->baro_seq = sys->sensor.baro.seq;
+
+    b->mag_raw[0] = f32_to_i16(sys->sensor.imu.mx, TELEM_MAG_SCALE);
+    b->mag_raw[1] = f32_to_i16(sys->sensor.imu.my, TELEM_MAG_SCALE);
+    b->mag_raw[2] = f32_to_i16(sys->sensor.imu.mz, TELEM_MAG_SCALE);
+    b->accel_raw[0] = f32_to_i16(sys->sensor.imu.ax, TELEM_DBG_ACC_SCALE);
+    b->accel_raw[1] = f32_to_i16(sys->sensor.imu.ay, TELEM_DBG_ACC_SCALE);
+    b->accel_raw[2] = f32_to_i16(sys->sensor.imu.az, TELEM_DBG_ACC_SCALE);
+    b->gyro_raw[0] = f32_to_i16(sys->sensor.imu.gx, TELEM_DBG_GYRO_SCALE);
+    b->gyro_raw[1] = f32_to_i16(sys->sensor.imu.gy, TELEM_DBG_GYRO_SCALE);
+    b->gyro_raw[2] = f32_to_i16(sys->sensor.imu.gz, TELEM_DBG_GYRO_SCALE);
+    b->imu_temp = f32_to_i16(sys->sensor.imu.temp_c, TELEM_TEMP_SCALE);
+    b->distance = (int16_t)sys->sensor.distance;
+
+    c->euler[0] = f32_to_i16(sys->state.euler.x, TELEM_SCALE);
+    c->euler[1] = f32_to_i16(sys->state.euler.y, TELEM_SCALE);
+    c->euler[2] = f32_to_i16(sys->state.euler.z, TELEM_SCALE);
+    c->mag_filt[0] = f32_to_i16(sys->state.mag.x, TELEM_MAG_SCALE);
+    c->mag_filt[1] = f32_to_i16(sys->state.mag.y, TELEM_MAG_SCALE);
+    c->mag_filt[2] = f32_to_i16(sys->state.mag.z, TELEM_MAG_SCALE);
+    c->baro_filt = sys->state.baro_altitude;
+    c->accel_body[0] = f32_to_i16(sys->state.accel_body.x, TELEM_SCALE);
+    c->accel_body[1] = f32_to_i16(sys->state.accel_body.y, TELEM_SCALE);
+    c->accel_body[2] = f32_to_i16(sys->state.accel_body.z, TELEM_SCALE);
+}
+
+/* ============================================================
+ *                    BLOCK PROFILE FRAME
+ * ============================================================ */
+typedef struct __attribute__((packed))
+{
+    Packet1_t     p1;
+    TbContainer_t c[TB_CONTAINERS];
+} BlockFrame96_t;
+
+_Static_assert(sizeof(BlockFrame96_t) == 96, "Block frame size error");
+
+static uint8_t buildLegacyPacket(uint8_t packet_id, uint8_t out[32], uint16_t seq)
+{
+    const ControlSystem_t *sys = g_rf24_sys;
+    switch (packet_id)
+    {
+    case TELEM_ID_CONTROL:   build_control((Packet2_t *)out, sys, seq);   return 1U;
+    case TELEM_ID_GPS:       build_gps((Packet3_t *)out, sys, seq);       return 1U;
+    case TELEM_ID_DEBUG:     build_debug((Packet4_t *)out, sys, seq);     return 1U;
+    case TELEM_ID_CONFIG:    build_config((Packet5_t *)out, sys, seq);    return 1U;
+    case TELEM_ID_NAV:       build_nav((Packet6_t *)out, sys, seq);       return 1U;
+    case TELEM_ID_GPS_DEBUG: build_gps_debug((Packet7_t *)out, sys, seq); return 1U;
+    case TELEM_ID_GPS_COV:   build_gps_cov((Packet8_t *)out, sys, seq);   return 1U;
+    case TELEM_ID_ATT_EKF:   build_att_ekf((Packet9_t *)out, sys, seq);   return 1U;
+    case TELEM_ID_DBG_A:
+    case TELEM_ID_DBG_B:
+    case TELEM_ID_DBG_C:
+    {
+        DebugFrame96_t dbg;
+        buildDebugFrame(&dbg, seq);
+        const uint8_t *src = (packet_id == TELEM_ID_DBG_A) ? (const uint8_t *)&dbg.a :
+                             (packet_id == TELEM_ID_DBG_B) ? (const uint8_t *)&dbg.b :
+                                                             (const uint8_t *)&dbg.c;
+        memcpy(out, src, 32U);
+        return 1U;
+    }
+    default:
+        return 0U;
+    }
+}
+
+static void buildBlockFrame(BlockFrame96_t *frame, uint16_t seq)
+{
+    memset(&frame->p1, 0, sizeof(frame->p1));
+    build_state(&frame->p1, g_rf24_sys, seq);
+    TelemBlocks_Pack(frame->c, seq, g_rf24_sys, buildLegacyPacket);
+}
+
 void NRF24_Send(void)
 {
     if (sending || ((readReg(REG_FIFO_STATUS) & FIFO_RX_EMPTY) == 0U))
@@ -1106,8 +1274,17 @@ void NRF24_Send(void)
         }
     }
 
-    TelemetryFrame96_t frame;
-    buildTelemetryFrame(&frame, sequence++);
+    union {
+        TelemetryFrame96_t normal;
+        DebugFrame96_t     debug;
+        BlockFrame96_t     blocks;
+    } frame;
+    if (TelemBlocks_Profile() == TB_PROFILE_BLOCKS)
+        buildBlockFrame(&frame.blocks, sequence++);
+    else if (FlightMode_Get() == SYSTEM_MODE_DEBUG)
+        buildDebugFrame(&frame.debug, sequence++);
+    else
+        buildTelemetryFrame(&frame.normal, sequence++);
     uint8_t *msg = (uint8_t *)&frame;
 
     RF24_CE_LOW();

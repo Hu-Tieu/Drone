@@ -45,6 +45,18 @@ void Prefilter_Accel(DroneSensor_t *sensor,DroneState_t *state, AccelLPF_t *acce
 void Prefilter_Mag(DroneSensor_t *sensor,DroneState_t *state, MagLPF_t *mag_lpf);
 void Prefilter_Baro(DroneSensor_t *sensor,DroneState_t *state, FirstOrderLPF_t *baro_lpf);
 
+/* ============================================================
+ *                    FILTER BYPASS (DEBUG)
+ * ============================================================ */
+#define PREFILTER_BYPASS_GYRO       0x01U
+#define PREFILTER_BYPASS_ACCEL      0x02U
+#define PREFILTER_BYPASS_MAG        0x04U
+#define PREFILTER_BYPASS_BARO       0x08U
+#define PREFILTER_BYPASS_TEMPCOMP   0x10U
+#define PREFILTER_BYPASS_ALL        0x1FU
+
+void Prefilter_SetBypass(uint8_t mask);
+uint8_t Prefilter_GetBypass(void);
 void Prefilter_ApplyTempComp(ControlSystem_t *sys, uint8_t imu_mode);
 float Prefilter_GetTempC(void);
 uint8_t Prefilter_TempCompReady(void);
