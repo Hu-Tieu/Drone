@@ -30,6 +30,7 @@
 
 #define ALT_BARO_READY_TICKS     200U
 #define ALT_BARO_OFFSET_ALPHA    0.01f
+#define ALT_BARO_TIMEOUT_MS      200U
 
 typedef enum {
     ALT_SRC_NONE = 0U,
@@ -62,6 +63,9 @@ typedef struct {
     float    baro_offset;
     uint8_t  baro_offset_valid;
     uint16_t baro_ready_ticks;
+    uint16_t baro_last_seq;
+    uint32_t baro_last_ms;
+    uint16_t baro_stale_count;
 
     float reset_delta;
 } AltitudeEstimator_t;

@@ -279,6 +279,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
         IMU_ReadBaro(&sys->sensor.baro);
+        IMU_BaroWatchdog(&sys->sensor.baro);
         TelemBlocks_OnBaro(&sys->sensor.baro);
         Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);
     }

@@ -536,6 +536,89 @@ void IMU_ReadBaro(Baro_Data_t *baro)
     (void)baro_start_read(baro);
 }
 
+/* ============================================================
+ *                      BARO WATCHDOG
+ * ============================================================ */
+BaroDiag_t baro_diag;
+
+static HAL_StatusTypeDef baro_wd_read(uint8_t reg, uint8_t *dst, uint16_t len)
+{
+    return HAL_I2C_Mem_Read(hi2c3_IMU, BMP388_ADDRESS, reg, I2C_MEMADD_SIZE_8BIT,
+                            dst, len, BARO_WD_I2C_TIMEOUT_MS);
+}
+
+static HAL_StatusTypeDef baro_wd_write(uint8_t reg, uint8_t val)
+{
+    return HAL_I2C_Mem_Write(hi2c3_IMU, BMP388_ADDRESS, reg, I2C_MEMADD_SIZE_8BIT,
+                             &val, 1U, BARO_WD_I2C_TIMEOUT_MS);
+}
+
+void IMU_BaroWatchdog(const Baro_Data_t *baro)
+{
+    static uint16_t s_seq = 0U;
+    static uint32_t s_ms = 0U;
+    const uint32_t now = HAL_GetTick();
+
+    if (baro == NULL)
+        return;
+    if ((s_ms == 0U) || (baro->seq != s_seq))
+    {
+        s_seq = baro->seq;
+        s_ms = now;
+        return;
+    }
+    if ((now - s_ms) < BARO_STALL_MS)
+        return;
+    if (imu_claim_bus(IMU_REQ_BARO, 0U) == 0U)
+        return;
+
+    uint8_t r[2] = { 0U, 0U };
+    uint8_t cfg[3] = { 0U, 0U, 0U };
+    HAL_StatusTypeDef st = baro_wd_read(BMP388_REG_ERR, r, 2U);
+    if (st == HAL_OK)
+        st = baro_wd_read(BMP388_REG_PWR_CTRL, &baro_diag.pwr_ctrl, 1U);
+    if (st == HAL_OK)
+        st = baro_wd_read(BMP388_REG_OSR, cfg, 2U);
+    if (st == HAL_OK)
+        st = baro_wd_read(BMP388_REG_CONFIG, &cfg[2], 1U);
+    baro_diag.err = r[0];
+    baro_diag.status = r[1];
+    baro_diag.osr = cfg[0];
+    baro_diag.odr = cfg[1];
+    baro_diag.config = cfg[2];
+
+    if (st == HAL_OK)
+        st = baro_wd_write(BMP388_REG_PWR_CTRL, 0x00U);
+    if (st == HAL_OK)
+        st = baro_wd_write(BMP388_REG_OSR, BMP388_REG_OSR_VALUE);
+    if (st == HAL_OK)
+        st = baro_wd_write(BMP388_REG_ODR, BMP388_REG_ODR_VALUE);
+    if (st == HAL_OK)
+        st = baro_wd_write(BMP388_REG_CONFIG, BMP388_REG_CONFIG_VALUE);
+    if (st == HAL_OK)
+        st = baro_wd_write(BMP388_REG_PWR_CTRL, BMP388_REG_PWR_CTRL_VALUE);
+
+    __disable_irq();
+    g_imu_bus_req = IMU_REQ_NONE;
+    __enable_irq();
+    imu_service_pending_read();
+
+    if (baro_diag.stalls < 0xFFFFU)
+        baro_diag.stalls++;
+    if (st == HAL_OK)
+    {
+        if (baro_diag.reinit_ok < 0xFFFFU)
+            baro_diag.reinit_ok++;
+    }
+    else if (baro_diag.reinit_fail < 0xFFFFU)
+    {
+        baro_diag.reinit_fail++;
+    }
+    baro_diag.last_stall_ms = now;
+    baro_diag.seq_at_stall = s_seq;
+    s_ms = now;
+}
+
 void IMU_InitBmx160(void) {
     HAL_I2C_DeInit(hi2c3_IMU);
     I2C_BusRecovery();

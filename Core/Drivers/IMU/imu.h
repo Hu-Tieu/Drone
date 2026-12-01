@@ -73,6 +73,8 @@ typedef struct {
 #define BMP388_ADDRESS                  (0x76 << 1)
 
 #define BMP388_REG_CHIP_ID              0x00
+#define BMP388_REG_ERR                  0x02
+#define BMP388_REG_STATUS               0x03
 #define BMP388_REG_DATA                 0x04
 #define BMP388_REG_IF_CONF              0x1A
 #define BMP388_REG_PWR_CTRL             0x1B
@@ -260,8 +262,28 @@ typedef struct {
     uint32_t bus_recoveries;
 } IMU_QueueStats_t;
 extern IMU_QueueStats_t imu_queue_stats;
+
+#define BARO_STALL_MS            300U
+#define BARO_WD_I2C_TIMEOUT_MS   2U
+
+typedef struct {
+    uint16_t stalls;
+    uint16_t reinit_ok;
+    uint16_t reinit_fail;
+    uint8_t  err;
+    uint8_t  status;
+    uint8_t  pwr_ctrl;
+    uint8_t  osr;
+    uint8_t  odr;
+    uint8_t  config;
+    uint32_t last_stall_ms;
+    uint16_t seq_at_stall;
+} BaroDiag_t;
+extern BaroDiag_t baro_diag;
+
 void IMU_InitBmp388(void);
 void IMU_ReadBaro(Baro_Data_t *baro);
+void IMU_BaroWatchdog(const Baro_Data_t *baro);
 void IMU_Init(void);
 HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data);
 uint32_t IMU_MsSinceLastSample(void);

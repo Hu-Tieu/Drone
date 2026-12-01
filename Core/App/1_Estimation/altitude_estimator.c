@@ -39,6 +39,7 @@ void AltEst_Reset(AltitudeEstimator_t *e)
     e->baro_offset = 0.0f;
     e->baro_offset_valid = 0U;
     e->baro_ready_ticks = 0U;
+    e->baro_last_ms = 0U;
 
     e->reset_delta = 0.0f;
 }
@@ -86,6 +87,14 @@ void AltEst_Update(ControlSystem_t *sys)
     AltitudeEstimator_t *e = &sys->alt_est;
     const float dt = dt_or_nominal(sys->state.dt_velocity, 1.0f / (float)VELOCITY_LOOP_HZ);
     const uint32_t now = HAL_GetTick();
+
+    if (sys->sensor.baro.seq != e->baro_last_seq)
+    {
+        e->baro_last_seq = sys->sensor.baro.seq;
+        e->baro_last_ms = now;
+    }
+    const uint8_t baro_fresh = (uint8_t)((e->baro_last_ms != 0U) &&
+                                         ((now - e->baro_last_ms) <= ALT_BARO_TIMEOUT_MS));
 
     /* ============================================================
      *                   1. Predict bang accel
@@ -200,7 +209,7 @@ void AltEst_Update(ControlSystem_t *sys)
     {
         if ((e->tof_height_ms != 0U) && ((now - e->tof_height_ms) <= 300U))
             alt_est_reanchor(e, e->tof_height, now);
-        else if (e->baro_offset_valid != 0U)
+        else if ((e->baro_offset_valid != 0U) && (baro_fresh != 0U))
             alt_est_reanchor(e, e->baro_height + e->baro_offset, now);
         else
         {
@@ -217,7 +226,7 @@ void AltEst_Update(ControlSystem_t *sys)
      * ============================================================ */
     const float p = sys->state.baro_altitude;
     uint8_t baro_ready = 0U;
-    if ((p > 30000.0f) && (p < 120000.0f))
+    if ((baro_fresh != 0U) && (p > 30000.0f) && (p < 120000.0f))
     {
         if (e->baro_ready_ticks < ALT_BARO_READY_TICKS)
             e->baro_ready_ticks++;
@@ -226,6 +235,8 @@ void AltEst_Update(ControlSystem_t *sys)
     }
     else
     {
+        if ((e->baro_ready_ticks != 0U) && (baro_fresh == 0U) && (e->baro_stale_count < 0xFFFFU))
+            e->baro_stale_count++;
         e->baro_ready_ticks = 0U;
     }
 
