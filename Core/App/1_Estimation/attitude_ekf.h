@@ -21,6 +21,7 @@
 #define ATT_EKF_GATE_RUN_MAX         200U
 #define ATT_EKF_GATE_RUN_MAG_MAX     50U
 #define ATT_EKF_ACC_LAG_S            0.032f
+#define ATT_EKF_GYRO_SF_RTS          0.005f
 #define ATT_EKF_STAT_NORM_M_S2       0.3f
 #define ATT_EKF_STAT_RATE_DPS        8.0f
 #define ATT_EKF_STAT_LEARN_TICKS     200U

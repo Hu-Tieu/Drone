@@ -119,7 +119,7 @@ static void inject(AttEkf_t *e, const float dx[6])
 }
 
 static float scalar_update(float P[36], float dx[6], const float h[6], float nu0, float R,
-                           uint8_t learn_bias)
+                           uint8_t learn_bias, const float *g_body)
 {
     float ph[6];
     float k[6];
@@ -139,6 +139,12 @@ static float scalar_update(float P[36], float dx[6], const float h[6], float nu0
     const float inv = 1.0f / S;
     for (int i = 0; i < 6; i++)
         k[i] = ((i >= 3) && (learn_bias == 0U)) ? 0.0f : ph[i] * inv;
+    if ((learn_bias != 0U) && (g_body != NULL))
+    {
+        const float kg = k[3]*g_body[0] + k[4]*g_body[1] + k[5]*g_body[2];
+        for (int i = 0; i < 3; i++)
+            k[3 + i] -= kg * g_body[i];
+    }
     for (int i = 0; i < 6; i++)
     {
         dx[i] += k[i] * nu;
@@ -241,7 +247,11 @@ void AttEkf_Predict(AttEkf_t *e, const DroneState_t *state)
 
     const float ng = (e->in_flight ? ATT_EKF_NG_FLIGHT_DPS : ATT_EKF_NG_GROUND_DPS) * DEG2RAD;
     const float sb = ATT_EKF_SBG_DPS_RTS * DEG2RAD;
+    const float sf = ATT_EKF_GYRO_SF_RTS * sqrtf(state->omega_body.x * state->omega_body.x +
+                                                 state->omega_body.y * state->omega_body.y +
+                                                 state->omega_body.z * state->omega_body.z);
     const float qa = ng * ng * dt;
+    const float qt = sf * sf * dt;
     const float qb = sb * sb * dt;
 
     for (int i = 0; i < 3; i++)
@@ -252,7 +262,7 @@ void AttEkf_Predict(AttEkf_t *e, const DroneState_t *state)
                 aPa += AP22[i*3 + k] * A[j*3 + k];
             float n11 = P11[i*3 + j] + AP12T[i*3 + j] + AP12T[j*3 + i] + aPa;
             if (i == j)
-                n11 += qa;
+                n11 += qa + ((i < 2) ? qt : 0.0f);
             P[i*6 + j] = n11;
             const float n12 = P12[i*3 + j] + AP22[i*3 + j];
             P[i*6 + 3 + j] = n12;
@@ -351,7 +361,7 @@ void AttEkf_UpdateAccel(AttEkf_t *e, const DroneState_t *state)
     {
         const float h[6] = {C[3 + i], -C[i], 0.0f, 0.0f, 0.0f, 0.0f};
         const float nu0 = u[i] - C[6 + i];
-        nis += scalar_update(Pw, dx, h, nu0, R, learn);
+        nis += scalar_update(Pw, dx, h, nu0, R, learn, u);
     }
     e->nis_acc = nis;
 
@@ -367,9 +377,7 @@ void AttEkf_UpdateAccel(AttEkf_t *e, const DroneState_t *state)
             q_from_euler(rr, pp, e->euler[2], e->q);
             q_euler(e->q, e->euler);
             const float va = ATT_EKF_REINIT_ANGLE_DEG * DEG2RAD;
-            const float vb = ATT_EKF_REINIT_BIAS_DPS * DEG2RAD;
             reinit_block(e->P, 0, 2, va * va);
-            reinit_block(e->P, 3, 3, vb * vb);
             e->acc_gate_run = 0U;
             e->reinit_count++;
         }
@@ -411,7 +419,7 @@ void AttEkf_UpdateMag(AttEkf_t *e, const DroneState_t *state)
     float Pw[36];
     float dx[6] = {0};
     memcpy(Pw, e->P, sizeof(Pw));
-    const float nis = scalar_update(Pw, dx, h, nu0, sm * sm, 0U);
+    const float nis = scalar_update(Pw, dx, h, nu0, sm * sm, 0U, NULL);
     e->nis_mag = nis;
 
     uint8_t flags = (uint8_t)(e->flags & (uint8_t)~(ATT_EKF_FLAG_MAG_USED | ATT_EKF_FLAG_MAG_GATED));
