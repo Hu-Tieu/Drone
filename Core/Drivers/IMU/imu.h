@@ -89,6 +89,11 @@ typedef struct {
 #define BMP388_REG_ODR_VALUE            0x02
 #define BMP388_REG_CONFIG_VALUE         0x02
 
+#define BMP388_CMD_SOFT_RESET           0xB6
+#define BMP388_SOFT_RESET_MS            10U
+#define BMP388_ERR_MASK                 0x07
+#define BMP388_INIT_RETRIES             3U
+
 #define BMM150_XYAXES_FLIP_OVERFLOW_ADCVAL   ((int16_t)(-4096))
 #define BMM150_ZAXIS_HALL_OVERFLOW_ADCVAL    ((int16_t)(-16384))
 
@@ -260,30 +265,15 @@ typedef struct {
     uint32_t start_errors;
     uint32_t i2c_errors;
     uint32_t bus_recoveries;
+    uint32_t baro_started;
 } IMU_QueueStats_t;
 extern IMU_QueueStats_t imu_queue_stats;
 
 #define BARO_STALL_MS            300U
-#define BARO_WD_I2C_TIMEOUT_MS   2U
-
-typedef struct {
-    uint16_t stalls;
-    uint16_t reinit_ok;
-    uint16_t reinit_fail;
-    uint8_t  err;
-    uint8_t  status;
-    uint8_t  pwr_ctrl;
-    uint8_t  osr;
-    uint8_t  odr;
-    uint8_t  config;
-    uint32_t last_stall_ms;
-    uint16_t seq_at_stall;
-} BaroDiag_t;
-extern BaroDiag_t baro_diag;
 
 void IMU_InitBmp388(void);
 void IMU_ReadBaro(Baro_Data_t *baro);
-void IMU_BaroWatchdog(const Baro_Data_t *baro);
+void IMU_BaroStaleCheck(const Baro_Data_t *baro);
 void IMU_Init(void);
 HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data);
 uint32_t IMU_MsSinceLastSample(void);

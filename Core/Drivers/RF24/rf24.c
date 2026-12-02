@@ -6,6 +6,7 @@
 #include "IMU/imu.h"
 #include "PWM/PWM.h"
 #include "5_Supervisor/debug_mode.h"
+#include "5_Supervisor/fault_report.h"
 #include "telem_blocks.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include <string.h>
@@ -79,6 +80,7 @@ static void rf24_spi_begin(void)
         {
             if ((HAL_GetTick() - t0) > RF24_DMA_WAIT_TIMEOUT_MS)
             {
+                Fault_Report(FAULT_SPI1, DRV_ERR_TIMEOUT, g_rf24_dma_part);
                 rf24_dma_abort();
                 break;
             }
@@ -91,8 +93,10 @@ static void rf24_dma_start(uint8_t part)
 {
     g_rf24_dma_part = (uint8_t)(part + 1U);
     RF24_CSN_LOW();
-    if (HAL_SPI_Transmit_DMA(&hspi1, g_rf24_tx_buf[part], sizeof(g_rf24_tx_buf[part])) != HAL_OK)
+    const HAL_StatusTypeDef st = HAL_SPI_Transmit_DMA(&hspi1, g_rf24_tx_buf[part], sizeof(g_rf24_tx_buf[part]));
+    if (st != HAL_OK)
     {
+        (void)Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
         RF24_CSN_HIGH();
         g_rf24_dma_part = 0U;
         sending = 0U;
@@ -117,6 +121,8 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 
 void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
 {
+    if (hspi == &hspi1)
+        Fault_Report(FAULT_SPI1, DRV_ERR_BUS, hspi->ErrorCode);
     if ((hspi != &hspi1) || (g_rf24_dma_part == 0U))
         return;
     RF24_CSN_HIGH();
@@ -132,7 +138,9 @@ static uint8_t spi(uint8_t data)
 {
     uint8_t rx = 0xFFU;
 
-    (void)HAL_SPI_TransmitReceive(&hspi1, &data, &rx, 1, 10U);
+    const HAL_StatusTypeDef st = HAL_SPI_TransmitReceive(&hspi1, &data, &rx, 1, 10U);
+    if (st != HAL_OK)
+        (void)Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
 
     return rx;
 }
@@ -1287,6 +1295,7 @@ void NRF24_Send(void)
     {
         if ((HAL_GetTick() - g_rf24_tx_started_at_ms) >= RF24_TX_STUCK_TIMEOUT_MS)
         {
+            Fault_Report(FAULT_RF_TX_STUCK, DRV_ERR_TIMEOUT, HAL_GetTick() - g_rf24_tx_started_at_ms);
             RF24_CE_LOW();
             flushTX();
             writeReg(REG_STATUS, STATUS_RX_DR | STATUS_TX_DS | STATUS_MAX_RT);
@@ -1334,6 +1343,7 @@ void NRF24_IRQHandler(void)
     {
         if (g_rf_max_rt_count < 0xFFFFU)
             g_rf_max_rt_count++;
+        Fault_Report(FAULT_RF_MAX_RT, DRV_ERR_NACK, g_rf_max_rt_count);
         writeReg(REG_STATUS, STATUS_MAX_RT);
         flushTX();
         RF24_CE_LOW();

@@ -1,6 +1,7 @@
 #include "gps.h"
 #include "usart.h"
 #include "6_Runtime/scheduler.h"
+#include "5_Supervisor/fault_report.h"
 #include <string.h>
 
 static UART_HandleTypeDef *gps_huart = NULL;
@@ -49,6 +50,8 @@ static HAL_StatusTypeDef gps_start_rx(void)
     rx_total_read = 0U;
 
     st = HAL_UARTEx_ReceiveToIdle_DMA(gps_huart, gps_rx_buf, GPS_RX_BUFFER_SIZE);
+    if (st != HAL_OK)
+        (void)Fault_Hal(FAULT_UART_GPS, st, HAL_UART_GetError(gps_huart));
     return st;
 }
 
@@ -110,6 +113,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
         return;
 
     stats.uart_errors++;
+    Fault_Report(FAULT_UART_GPS, DRV_ERR_BUS, huart->ErrorCode);
     (void)HAL_UART_AbortReceive(gps_huart);
     (void)gps_start_rx();
 }
@@ -145,6 +149,7 @@ uint16_t GPS_Read(uint8_t *dst, uint16_t max)
     if (pending > GPS_RX_BUFFER_SIZE)
     {
         stats.rx_overflow += pending - GPS_RX_BUFFER_SIZE;
+        Fault_Report(FAULT_GPS_PROTO, DRV_ERR_BUSY, FAULT_DET_GPS_RX_OVERFLOW);
         rx_total_read = written - GPS_RX_BUFFER_SIZE;
         rx_read_pos = dma_pos;
         pending = GPS_RX_BUFFER_SIZE;
@@ -174,6 +179,8 @@ HAL_StatusTypeDef GPS_Send(const uint8_t *data, uint16_t len)
     HAL_StatusTypeDef st = HAL_UART_Transmit(gps_huart, data, len, GPS_TX_TIMEOUT_MS);
     if (st == HAL_OK)
         stats.tx_frames++;
+    else
+        (void)Fault_Hal(FAULT_UART_GPS, st, HAL_UART_GetError(gps_huart));
     return st;
 }
 
@@ -238,6 +245,7 @@ static uint8_t ubx_parse_byte(uint8_t b)
         if (ubx_rx.len > UBX_MAX_PAYLOAD)
         {
             stats.ubx_oversize++;
+            Fault_Report(FAULT_GPS_PROTO, DRV_ERR_DATA, FAULT_DET_GPS_OVERSIZE);
             ubx_state = UBX_ST_SYNC1;
         }
         else
@@ -267,6 +275,7 @@ static uint8_t ubx_parse_byte(uint8_t b)
             return 1U;
         }
         stats.ubx_ck_errors++;
+        Fault_Report(FAULT_GPS_PROTO, DRV_ERR_DATA, FAULT_DET_GPS_CK);
         break;
 
     default:
@@ -421,7 +430,11 @@ static void ubx_handle_frame(const GPS_UbxFrame_t *f)
         if (f->id == UBX_ID_ACK_ACK)
             stats.ack_count++;
         else if (f->id == UBX_ID_ACK_NAK)
+        {
             stats.nak_count++;
+            Fault_Report(FAULT_GPS_PROTO, DRV_ERR_NACK,
+                         ((uint32_t)FAULT_DET_GPS_NAK << 16) | ((uint32_t)f->payload[0] << 8) | f->payload[1]);
+        }
 
         if ((f->payload[0] == ack_wait_cls) && (f->payload[1] == ack_wait_id))
             ack_result = (f->id == UBX_ID_ACK_ACK) ? GPS_ACK_OK : GPS_ACK_NAK;
@@ -799,6 +812,7 @@ void GPS_ServiceLink(uint8_t allow)
 
     last_try_ms = now;
     stats.relink_count++;
+    Fault_Report(FAULT_GPS_LINK, DRV_ERR_STALE, now - last_pvt_ms);
     (void)gps_configure();
     seen_activity = stats.rx_bytes + stats.uart_errors;
 }

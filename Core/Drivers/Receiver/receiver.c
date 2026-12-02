@@ -2,6 +2,7 @@
 #include "6_Runtime/scheduler.h"
 #include "flight_system.h"
 #include "usart.h"
+#include "5_Supervisor/fault_report.h"
 
 Receiver_HandleTypeDef g_receiver;
 
@@ -36,9 +37,11 @@ void Receiver_Init(Receiver_HandleTypeDef *hrx,
 
     __HAL_UART_ENABLE(hrx->huart);
 
-    HAL_UART_Receive_DMA(hrx->huart,
-                         hrx->dma_buffer,
-                         RX_BUFFER_SIZE);
+    const HAL_StatusTypeDef st = HAL_UART_Receive_DMA(hrx->huart,
+                                                      hrx->dma_buffer,
+                                                      RX_BUFFER_SIZE);
+    if (st != HAL_OK)
+        (void)Fault_Hal(FAULT_RC_RESTART, st, HAL_UART_GetError(hrx->huart));
 
     CLEAR_BIT(hrx->huart->Instance->CR3, USART_CR3_EIE);
     CLEAR_BIT(hrx->huart->Instance->CR1, USART_CR1_PEIE);
@@ -53,6 +56,7 @@ uint8_t Receiver_CheckLink(Receiver_HandleTypeDef *hrx)
         return 1U;
 
     hrx->restarts++;
+    Fault_Report(FAULT_RC_RESTART, DRV_ERR_STALE, hrx->restarts);
     Receiver_Init(hrx, hrx->huart);
     return 0U;
 }

@@ -1,6 +1,7 @@
 #include "tof.h"
 #include "custom_ranging_sensor.h"
 #include "vl53lx_api_core.h"
+#include "5_Supervisor/fault_report.h"
 #include <string.h>
 
 long tof_last_distance_mm = 0;
@@ -135,6 +136,7 @@ uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
         ret = TOF_Reinitialize();
 
     tof_last_event_ms = HAL_GetTick();
+    Fault_Report(FAULT_TOF_STALL, (ret == BSP_ERROR_NONE) ? DRV_ERR_STALE : DRV_ERR_BUS, (uint32_t)ret);
     return (ret == BSP_ERROR_NONE) ? 1U : 0U;
 }
 

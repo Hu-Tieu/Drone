@@ -2,6 +2,7 @@
  *            fault_watchdog.c - watchdog mau IMU
  * ============================================================ */
 #include "5_Supervisor/fault_watchdog.h"
+#include "5_Supervisor/fault_report.h"
 #include "flight_system.h"
 #include "RF24/rf24.h"
 #include "main.h"
@@ -45,12 +46,16 @@ void FaultWatchdog_Update(SchedulerContext_t *ctx)
     {
         stalled = 1U;
         last_recover_ms = now - IMU_RECOVER_RETRY_MS;
+        Fault_Report(FAULT_IMU_STALL, DRV_ERR_STALE, age);
     }
 
     if ((now - last_recover_ms) >= IMU_RECOVER_RETRY_MS)
     {
         last_recover_ms = now;
-        if ((IMU_BusRecover() != HAL_OK) && (motors_cut == 0U))
+        const HAL_StatusTypeDef rec = IMU_BusRecover();
+        if (rec != HAL_OK)
+            Fault_Report(FAULT_IMU_STALL, Fault_FromHal(rec), age);
+        if ((rec != HAL_OK) && (motors_cut == 0U))
         {
             motors_cut = 1U;
             g_imu_stall_cut_count++;

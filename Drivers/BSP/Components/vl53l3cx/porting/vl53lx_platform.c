@@ -16,6 +16,7 @@
 #include <vl53lx_platform_log.h>
 #include "vl53lx_api.h"
 #include "fmpi2c.h"
+#include "5_Supervisor/fault_report.h"
 
 #include <time.h>
 #include <math.h>
@@ -66,6 +67,7 @@ void VL53LX_I2cWaitIdle(void)
 	while (vl53lx_tx_dma_active != 0U) {
 		if ((HAL_GetTick() - t0) > VL53LX_TX_DMA_WAIT_TIMEOUT_MS) {
 			vl53lx_tx_dma_err_count++;
+			Fault_Report(FAULT_TOF_DMA, DRV_ERR_TIMEOUT, FAULT_DET_TOF_TX_DMA);
 			VL53LX_HistDmaAbort();   /* huy ca TX, reset FMPI2C */
 			break;
 		}
@@ -111,8 +113,10 @@ VL53LX_Error VL53LX_WriteMulti_DMA(VL53LX_DEV Dev, uint16_t index, uint8_t *pdat
 	memcpy(&vl53lx_tx_dma_buf[2], pdata, count);
 
 	vl53lx_tx_dma_active = 1U;
-	if (HAL_FMPI2C_Master_Transmit_DMA(&hfmpi2c1, Dev->IO.Address,
-			vl53lx_tx_dma_buf, (uint16_t)(count + 2U)) != HAL_OK) {
+	const HAL_StatusTypeDef st = HAL_FMPI2C_Master_Transmit_DMA(&hfmpi2c1, Dev->IO.Address,
+			vl53lx_tx_dma_buf, (uint16_t)(count + 2U));
+	if (st != HAL_OK) {
+		(void)Fault_Hal(FAULT_FMPI2C1, st, HAL_FMPI2C_GetError(&hfmpi2c1));
 		vl53lx_tx_dma_active = 0U;
 		return VL53LX_ERROR_CONTROL_INTERFACE;
 	}

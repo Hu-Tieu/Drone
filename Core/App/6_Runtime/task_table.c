@@ -10,6 +10,7 @@
 #include "TOF/tof.h"
 #include "Battery/battery.h"
 #include "5_Supervisor/debug_mode.h"
+#include "5_Supervisor/fault_report.h"
 #include <string.h>
 #include <math.h>
 
@@ -107,7 +108,10 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
 
     sys->state.dt_gyro = loop_clock_dt(&clk_gyro, t_sample, 1.0f / (float)GYRO_UPDATE_HZ);
     if (sys->state.dt_gyro > IMU_GAP_RATIO / (float)GYRO_UPDATE_HZ)
+    {
         imu_gap_count++;
+        Fault_Report(FAULT_IMU_GAP, DRV_ERR_STALE, (uint32_t)(sys->state.dt_gyro * 1.0e6f));
+    }
 
     /* ============================================================
      *                       GYRO LPF 800Hz
@@ -279,7 +283,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
         IMU_ReadBaro(&sys->sensor.baro);
-        IMU_BaroWatchdog(&sys->sensor.baro);
+        IMU_BaroStaleCheck(&sys->sensor.baro);
         TelemBlocks_OnBaro(&sys->sensor.baro);
         Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);
     }

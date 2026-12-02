@@ -1,6 +1,7 @@
 #include "6_Runtime/scheduler.h"
 #include "main.h"
 #include "TOF/tof.h"
+#include "5_Supervisor/fault_report.h"
 
 volatile flag_t g_flag;
 
@@ -178,6 +179,14 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef* hadc)
     if (hadc->Instance == ADC1)
     {
         Scheduler_SetFlagWithTimestamp(FLAG_VBAT_HALF_UPDATE);
+    }
+}
+
+void HAL_ADC_ErrorCallback(ADC_HandleTypeDef* hadc)
+{
+    if (hadc->Instance == ADC1)
+    {
+        Fault_Report(FAULT_ADC, DRV_ERR_BUS, hadc->ErrorCode);
     }
 }
 

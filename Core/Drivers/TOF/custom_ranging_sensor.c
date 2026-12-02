@@ -20,6 +20,9 @@
 #include "custom_ranging_sensor.h"
 #include "fmpi2c.h"
 #include "vl53l3cx.h"
+#include "5_Supervisor/fault_report.h"
+
+#define TOF_I2C_TIMEOUT_MS  10U
 
 void *CUSTOM_RANGING_CompObj[CUSTOM_RANGING_INSTANCES_NBR] = {0};
 static RANGING_SENSOR_Drv_t *CUSTOM_RANGING_Drv[CUSTOM_RANGING_INSTANCES_NBR];
@@ -598,31 +601,39 @@ static int32_t VL53L3CX_FMPI2C1_DeInit(void)
 
 static int32_t VL53L3CX_FMPI2C1_WriteReg(uint16_t DevAddr, uint8_t *pData, uint16_t Length)
 {
-  if (HAL_FMPI2C_Master_Transmit(&hfmpi2c1, DevAddr, pData, Length, 0x1000) == HAL_OK)
+  const HAL_StatusTypeDef st = HAL_FMPI2C_Master_Transmit(&hfmpi2c1, DevAddr, pData, Length, TOF_I2C_TIMEOUT_MS);
+  if (st == HAL_OK)
   {
     return BSP_ERROR_NONE;
   }
 
-  if (HAL_FMPI2C_GetError(&hfmpi2c1) == HAL_FMPI2C_ERROR_AF)
+  const uint32_t err = HAL_FMPI2C_GetError(&hfmpi2c1);
+  if (err == HAL_FMPI2C_ERROR_AF)
   {
+    Fault_Report(FAULT_FMPI2C1, DRV_ERR_NACK, err);
     return BSP_ERROR_BUS_ACKNOWLEDGE_FAILURE;
   }
 
+  (void)Fault_Hal(FAULT_FMPI2C1, st, err);
   return BSP_ERROR_PERIPH_FAILURE;
 }
 
 static int32_t VL53L3CX_FMPI2C1_ReadReg(uint16_t DevAddr, uint8_t *pData, uint16_t Length)
 {
-  if (HAL_FMPI2C_Master_Receive(&hfmpi2c1, DevAddr, pData, Length, 0x1000) == HAL_OK)
+  const HAL_StatusTypeDef st = HAL_FMPI2C_Master_Receive(&hfmpi2c1, DevAddr, pData, Length, TOF_I2C_TIMEOUT_MS);
+  if (st == HAL_OK)
   {
     return BSP_ERROR_NONE;
   }
 
-  if (HAL_FMPI2C_GetError(&hfmpi2c1) == HAL_FMPI2C_ERROR_AF)
+  const uint32_t err = HAL_FMPI2C_GetError(&hfmpi2c1);
+  if (err == HAL_FMPI2C_ERROR_AF)
   {
+    Fault_Report(FAULT_FMPI2C1, DRV_ERR_NACK, err);
     return BSP_ERROR_BUS_ACKNOWLEDGE_FAILURE;
   }
 
+  (void)Fault_Hal(FAULT_FMPI2C1, st, err);
   return BSP_ERROR_PERIPH_FAILURE;
 }
 

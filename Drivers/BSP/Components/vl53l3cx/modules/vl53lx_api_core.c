@@ -33,6 +33,7 @@
 #include "vl53lx_tuning_parm_defaults.h"
 #include "fmpi2c.h"
 #include "6_Runtime/scheduler.h"
+#include "5_Supervisor/fault_report.h"
 #include "TOF/tof.h"
 #include <stdio.h>
 
@@ -76,12 +77,14 @@ static VL53LX_Error vl53lx_read_histogram_dma_two_phase(
 		vl53lx_hist_dma_error = 0U;
 		vl53lx_hist_dma_active = 1U;
 
-		if (HAL_FMPI2C_Mem_Read_DMA(&hfmpi2c1,
+		const HAL_StatusTypeDef st = HAL_FMPI2C_Mem_Read_DMA(&hfmpi2c1,
 				Dev->IO.Address,
 				index,
 				FMPI2C_MEMADD_SIZE_16BIT,
 				pbuffer,
-				size) != HAL_OK) {
+				size);
+		if (st != HAL_OK) {
+			(void)Fault_Hal(FAULT_FMPI2C1, st, HAL_FMPI2C_GetError(&hfmpi2c1));
 			vl53lx_hist_dma_active = 0U;
 			return VL53LX_ERROR_CONTROL_INTERFACE;
 		}
@@ -108,6 +111,7 @@ static VL53LX_Error vl53lx_read_histogram_dma_two_phase(
 	if ((HAL_GetTick() - vl53lx_hist_dma_start_tick) > VL53LX_HIST_DMA_TIMEOUT_MS) {
 		/* DMA treo: huy han va bao loi that (khong phai TIME_OUT = "dang cho"),
 		 * neu khong FMPI2C se ket o BUSY_RX mai mai. */
+		Fault_Report(FAULT_TOF_DMA, DRV_ERR_TIMEOUT, FAULT_DET_TOF_HIST_DMA);
 		VL53LX_HistDmaAbort();
 		return VL53LX_ERROR_CONTROL_INTERFACE;
 	}
@@ -159,6 +163,10 @@ void HAL_FMPI2C_MemRxCpltCallback(FMPI2C_HandleTypeDef *hfmpi2c)
 
 void HAL_FMPI2C_ErrorCallback(FMPI2C_HandleTypeDef *hfmpi2c)
 {
+	if (hfmpi2c == &hfmpi2c1)
+		Fault_Report(FAULT_FMPI2C1,
+			((hfmpi2c->ErrorCode & HAL_FMPI2C_ERROR_AF) != 0U) ? DRV_ERR_NACK : DRV_ERR_BUS,
+			hfmpi2c->ErrorCode);
 	if ((hfmpi2c == &hfmpi2c1) && (VL53LX_TxDmaActive() != 0U)) {
 		VL53LX_TxDmaOnError();
 		return;
