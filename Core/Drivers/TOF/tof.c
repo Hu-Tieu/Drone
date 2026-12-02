@@ -52,6 +52,9 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
 }
 
 static uint32_t tof_last_event_ms = 0U;
+static uint32_t tof_retry_ms = 0U;
+static uint8_t tof_fail_count = 0U;
+static const uint16_t tof_backoff_ms[] = { TOF_STALL_TIMEOUT_MS, 1000U, 2000U, 5000U };
 
 static DrvStatus_t tof_drv(int32_t ret)
 {
@@ -143,20 +146,35 @@ static int32_t TOF_SoftRestart(void)
     return CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
 }
 
-DrvStatus_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
+DrvStatus_t TOF_Watchdog(uint32_t now_ms, uint8_t on_ground)
 {
     if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
+    {
+        tof_fail_count = 0U;
         return DRV_OK;
+    }
 
-    tof_last_event_ms = now_ms;
+    uint32_t gap = TOF_STALL_TIMEOUT_MS;
+    if (on_ground == 0U)
+    {
+        if (tof_fail_count >= TOF_RETRY_MAX_FLIGHT)
+            return DRV_ERR_TIMEOUT;
+        const uint8_t n = (uint8_t)(sizeof(tof_backoff_ms) / sizeof(tof_backoff_ms[0]));
+        gap = tof_backoff_ms[(tof_fail_count < n) ? tof_fail_count : (uint8_t)(n - 1U)];
+    }
+    if ((tof_fail_count > 0U) && ((now_ms - tof_retry_ms) < gap))
+        return DRV_ERR_STALE;
 
     const int32_t ret = TOF_SoftRestart();
     DrvStatus_t st = tof_drv(ret);
-    if ((st != DRV_OK) && (allow_full_reinit != 0U))
+    if ((st != DRV_OK) && (on_ground != 0U))
         st = TOF_Reinitialize();
 
-    tof_last_event_ms = HAL_GetTick();
-    Fault_Report(FAULT_TOF_STALL, (st == DRV_OK) ? DRV_ERR_STALE : st, (uint32_t)ret);
+    tof_retry_ms = HAL_GetTick();
+    if (tof_fail_count < 0xFFU)
+        tof_fail_count++;
+    Fault_Report(FAULT_TOF_STALL, (st == DRV_OK) ? DRV_ERR_STALE : st,
+                 ((uint32_t)tof_fail_count << 24) | ((uint32_t)ret & 0xFFFFFFU));
     return st;
 }
 
