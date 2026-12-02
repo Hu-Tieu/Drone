@@ -84,6 +84,7 @@ DrvStatus_t Fault_Hal(FaultSrc_t src, HAL_StatusTypeDef st, uint32_t detail);
 uint32_t Fault_Latched(void);
 void Fault_Clear(uint32_t mask);
 const FaultEntry_t *Fault_Get(FaultSrc_t src);
+uint8_t Fault_Snapshot(FaultSrc_t src, FaultEntry_t *out);
 
 static inline DrvStatus_t Fault_FromHal(HAL_StatusTypeDef st)
 {

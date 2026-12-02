@@ -562,6 +562,16 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return (ok != 0U);
         }
 
+        if (pkt.values[0] == (int16_t)RX_FAULT_CLEAR_MAGIC)
+        {
+            const uint32_t mask = (uint32_t)(uint16_t)pkt.values[1] |
+                                  ((uint32_t)(uint16_t)pkt.values[2] << 16);
+            Fault_Clear(mask);
+            g_last_pid_code = FAULT_CLEAR_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return true;
+        }
+
         if (pkt.values[0] == (int16_t)RX_TELEM_CFG_MAGIC)
         {
             const uint16_t fn = (uint16_t)pkt.values[2];
@@ -1139,6 +1149,41 @@ static void build_att_ekf(Packet9_t *p, const ControlSystem_t *sys, uint16_t seq
     p->ekf_reinit_count = e->reinit_count;
 }
 
+static void build_fault(Packet10_t *p, uint16_t seq)
+{
+    static uint8_t cursor = 0U;
+
+    p->id = TELEM_ID_FAULT;
+    p->sequence = seq;
+    const uint32_t latched = Fault_Latched();
+    p->latched = latched;
+
+    uint8_t n_set = 0U;
+    for (uint8_t k = 0U; k < (uint8_t)FAULT_N; k++)
+        n_set = (uint8_t)(n_set + ((latched >> k) & 1UL));
+    p->n_set = n_set;
+
+    uint8_t filled = 0U;
+    for (uint8_t step = 0U; (step < (uint8_t)FAULT_N) && (filled < TELEM_FAULT_ENTRIES); step++)
+    {
+        const uint8_t k = (uint8_t)((cursor + step) % (uint8_t)FAULT_N);
+        if (((latched >> k) & 1UL) == 0U)
+            continue;
+        FaultEntry_t f;
+        if (Fault_Snapshot((FaultSrc_t)k, &f) == 0U)
+            continue;
+        TelemFaultEntry_t *t = &p->e[filled++];
+        t->src = k;
+        t->code = f.last_code;
+        t->count = f.count;
+        t->detail = f.last_detail;
+        t->last_ms = f.last_ms;
+        cursor = (uint8_t)((k + 1U) % (uint8_t)FAULT_N);
+    }
+    for (; filled < TELEM_FAULT_ENTRIES; filled++)
+        p->e[filled].src = TELEM_FAULT_SRC_NONE;
+}
+
 static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
 {
     const ControlSystem_t *sys = g_rf24_sys;
@@ -1154,7 +1199,12 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
     case 3U:  build_gps_debug(&frame->slot.gps_debug, sys, seq); break;
     case 7U:  build_gps_cov(&frame->slot.gps_cov, sys, seq);     break;
     case 2U:  build_debug(&frame->slot.debug, sys, seq);         break;
-    case 6U:  build_config(&frame->slot.config, sys, seq);       break;
+    case 6U:
+        if ((seq & 0x08U) != 0U)
+            build_fault(&frame->slot.fault, seq);
+        else
+            build_config(&frame->slot.config, sys, seq);
+        break;
     case 5U:  build_att_ekf(&frame->slot.att_ekf, sys, seq);     break;
     default:  build_nav(&frame->slot.nav, sys, seq);             break;
     }
@@ -1260,6 +1310,7 @@ static uint8_t buildLegacyPacket(uint8_t packet_id, uint8_t out[32], uint16_t se
     case TELEM_ID_GPS_DEBUG: build_gps_debug((Packet7_t *)out, sys, seq); return 1U;
     case TELEM_ID_GPS_COV:   build_gps_cov((Packet8_t *)out, sys, seq);   return 1U;
     case TELEM_ID_ATT_EKF:   build_att_ekf((Packet9_t *)out, sys, seq);   return 1U;
+    case TELEM_ID_FAULT:     build_fault((Packet10_t *)out, seq);         return 1U;
     case TELEM_ID_DBG_A:
     case TELEM_ID_DBG_B:
     case TELEM_ID_DBG_C:

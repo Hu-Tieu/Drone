@@ -43,7 +43,21 @@ void Fault_Clear(uint32_t mask)
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
     g_fault.latched &= ~mask;
+    for (uint32_t k = 0U; k < (uint32_t)FAULT_N; k++)
+        if ((mask >> k) & 1UL)
+            g_fault.e[k] = (FaultEntry_t){ 0 };
     __set_PRIMASK(primask);
+}
+
+uint8_t Fault_Snapshot(FaultSrc_t src, FaultEntry_t *out)
+{
+    if (((uint32_t)src >= (uint32_t)FAULT_N) || (out == 0))
+        return 0U;
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    *out = g_fault.e[src];
+    __set_PRIMASK(primask);
+    return 1U;
 }
 
 const FaultEntry_t *Fault_Get(FaultSrc_t src)
