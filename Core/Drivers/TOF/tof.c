@@ -52,14 +52,27 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
 }
 
 static uint32_t tof_last_event_ms = 0U;
-volatile uint16_t tof_recover_count = 0U;
+
+static DrvStatus_t tof_drv(int32_t ret)
+{
+    switch (ret)
+    {
+    case BSP_ERROR_NONE:                    return DRV_OK;
+    case BSP_ERROR_NO_INIT:                 return DRV_ERR_NOT_INIT;
+    case BSP_ERROR_WRONG_PARAM:             return DRV_ERR_PARAM;
+    case BSP_ERROR_BUSY:                    return DRV_ERR_BUSY;
+    case BSP_ERROR_BUS_ACKNOWLEDGE_FAILURE: return DRV_ERR_NACK;
+    default:                                return DRV_ERR_BUS;
+    }
+}
 
 static VL53L3CX_Object_t *TOF_Obj(void)
 {
     return (VL53L3CX_Object_t *)CUSTOM_RANGING_CompObj[CUSTOM_VL53L3CX];
 }
 
-int32_t TOF_Init(void) {
+static int32_t tof_init_steps(void)
+{
     int32_t ret;
 
     tof_last_event_ms = HAL_GetTick();
@@ -87,7 +100,16 @@ int32_t TOF_Init(void) {
     return ret;
 }
 
-int32_t TOF_Reinitialize(void)
+DrvStatus_t TOF_Init(void)
+{
+    const int32_t ret = tof_init_steps();
+    const DrvStatus_t st = tof_drv(ret);
+    if (st != DRV_OK)
+        Fault_Report(FAULT_TOF_INIT, st, (uint32_t)ret);
+    return st;
+}
+
+DrvStatus_t TOF_Reinitialize(void)
 {
     VL53L3CX_Object_t *obj = TOF_Obj();
 
@@ -121,38 +143,38 @@ static int32_t TOF_SoftRestart(void)
     return CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
 }
 
-uint8_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
+DrvStatus_t TOF_Watchdog(uint32_t now_ms, uint8_t allow_full_reinit)
 {
-    int32_t ret;
-
     if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
-        return 0U;
+        return DRV_OK;
 
     tof_last_event_ms = now_ms;
-    tof_recover_count++;
 
-    ret = TOF_SoftRestart();
-    if ((ret != BSP_ERROR_NONE) && (allow_full_reinit != 0U))
-        ret = TOF_Reinitialize();
+    const int32_t ret = TOF_SoftRestart();
+    DrvStatus_t st = tof_drv(ret);
+    if ((st != DRV_OK) && (allow_full_reinit != 0U))
+        st = TOF_Reinitialize();
 
     tof_last_event_ms = HAL_GetTick();
-    Fault_Report(FAULT_TOF_STALL, (ret == BSP_ERROR_NONE) ? DRV_ERR_STALE : DRV_ERR_BUS, (uint32_t)ret);
-    return (ret == BSP_ERROR_NONE) ? 1U : 0U;
+    Fault_Report(FAULT_TOF_STALL, (st == DRV_OK) ? DRV_ERR_STALE : st, (uint32_t)ret);
+    return st;
 }
 
-uint8_t TOF_Read(long *distance)
+DrvStatus_t TOF_Read(long *distance, uint8_t *valid)
 {
-    int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
+    const int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
 
+    if (valid != NULL)
+        *valid = 0U;
     if (ret == BSP_ERROR_BUSY)
-    {
-        return TOF_PENDING;
-    }
+        return DRV_ERR_BUSY;
 
     tof_last_event_ms = HAL_GetTick();
-    if (ret == BSP_ERROR_NONE)
-    {
-        return TOF_UpdateDistanceFromResult(distance);
-    }
-    return 0U;
+    if (ret != BSP_ERROR_NONE)
+        return tof_drv(ret);
+
+    const uint8_t ok = TOF_UpdateDistanceFromResult(distance);
+    if (valid != NULL)
+        *valid = ok;
+    return DRV_OK;
 }

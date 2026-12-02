@@ -2,6 +2,7 @@
 #include "rf24.h"
 #include "main.h"
 #include "1_Estimation/sensor_prefilter.h"
+#include "6_Runtime/task_table.h"
 #include <string.h>
 
 /* ============================================================
@@ -414,6 +415,7 @@ static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, 
         s.frames_built = g_frames_built;
         s.cfg_crc = g_cfg_crc;
         s.filter_bypass = Prefilter_GetBypass();
+        s.imu_gap = tb_u16(Scheduler_GetImuGapCount());
         return tb_put(p, e, &s);
     }
     if (legacy == NULL)

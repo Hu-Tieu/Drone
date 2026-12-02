@@ -20,7 +20,7 @@ typedef struct {
 extern const SchedulerTask_t scheduler_tasks[];
 extern const int num_scheduler_tasks;
 
-uint8_t Scheduler_GetImuGapCount(void);
+uint32_t Scheduler_GetImuGapCount(void);
 void Scheduler_RunTasks(uint32_t *pending_flags, SchedulerContext_t *ctx);
 void Scheduler_GyroReadFromISR(void);
 void TaskTable_ResetPipeline(void);

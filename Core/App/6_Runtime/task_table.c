@@ -44,9 +44,9 @@ static float loop_clock_dt(LoopClock_t *c, uint32_t now_cyc, float nominal)
     return dt;
 }
 
-uint8_t Scheduler_GetImuGapCount(void)
+uint32_t Scheduler_GetImuGapCount(void)
 {
-    return (uint8_t)(imu_gap_count & 0xFFU);
+    return imu_gap_count;
 }
 
 /* ============================================================
@@ -344,10 +344,11 @@ static void handle_gps(SchedulerContext_t *ctx) {
 static void handle_tof(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     const uint32_t c0 = Diag_Cycles();
-    uint8_t sample_valid = TOF_Read(&tof_last_distance_mm);
+    uint8_t sample_valid = 0U;
+    const DrvStatus_t st = TOF_Read(&tof_last_distance_mm, &sample_valid);
     const uint32_t dc = DWT->CYCCNT - c0;
     Diag_RecordTofRead(dc);
-    if (sample_valid == TOF_PENDING)
+    if (st == DRV_ERR_BUSY)
         return;
     uint16_t epoch = (uint16_t)(tof_sample_sequence & 0x4000U);
     uint16_t sample_count = (uint16_t)((tof_sample_sequence + 1U) & 0x3FFFU);

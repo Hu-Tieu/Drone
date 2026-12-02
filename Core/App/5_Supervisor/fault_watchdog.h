@@ -4,6 +4,5 @@
 #include "6_Runtime/task_table.h"
 
 void FaultWatchdog_Update(SchedulerContext_t *ctx);
-extern volatile uint32_t g_imu_stall_cut_count;
 
 #endif

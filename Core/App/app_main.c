@@ -127,7 +127,7 @@ void App_Init(void)
   PWM_Init();
   IMU_Init();
   IMU_CalibAccel(&sys.sensor.imu);
-  TOF_Init();
+  (void)TOF_Init();
   Receiver_Init(&g_receiver, &huart5);
   Battery_Init();
   NRF24_Init();

@@ -174,36 +174,6 @@ static uint8_t imu_claim_bus(IMU_BusRequest_t req, uint8_t respect_pending)
     return ok;
 }
 
-static HAL_StatusTypeDef imu_start_read(IMU_BusRequest_t req,
-                                            uint8_t reg,
-                                            uint8_t *buf,
-                                            uint16_t len,
-                                            IMU_Data_t *target)
-{
-    HAL_StatusTypeDef st;
-
-    if ((target == NULL) || (imu_claim_bus(req, 0U) == 0U))
-    {
-        return HAL_BUSY;
-    }
-
-    g_imu_rx_target = target;
-
-    st = HAL_I2C_Mem_Read_IT(hi2c3_IMU,
-                              BMX160_ADDRESS,
-                              reg,
-                              I2C_MEMADD_SIZE_8BIT,
-                              buf,
-                              len);
-    if (st != HAL_OK)
-    {
-        g_imu_rx_target = NULL;
-        g_imu_bus_req = IMU_REQ_NONE;
-    }
-
-    return st;
-}
-
 static HAL_StatusTypeDef baro_start_read(Baro_Data_t *target)
 {
     HAL_StatusTypeDef st;
@@ -960,33 +930,6 @@ void IMU_CalibAccel(IMU_Data_t *imu)
     imu->ay = tmp.ay;
     imu->az = tmp.az;
 }
-void IMU_ReadGyro(IMU_Data_t *imu)
-{
-    (void)imu_start_read(IMU_REQ_GYRO,
-                             BMX160_REG_GYRO_DATA_0,
-                             g_imu_rx_gyro_buf,
-                             BMX160_GYRO_LEN,
-                             imu);
-}
-
-void IMU_ReadAccel(IMU_Data_t *imu_data)
-{
-    (void)imu_start_read(IMU_REQ_ACCEL,
-                             BMX160_REG_ACCEL_DATA_0,
-                             g_imu_rx_accel_buf,
-                             BMX160_ACCEL_LEN,
-                             imu_data);
-}
-
-void IMU_ReadMag(IMU_Data_t *imu_data)
-{
-    (void)imu_start_read(IMU_REQ_MAG,
-                             BMX160_REG_MAG_DATA_0,
-                             g_imu_rx_mag_buf,
-                             BMX160_MAG_LEN,
-                             imu_data);
-}
-
 void IMU_ReadMagBlocking(IMU_Data_t *imu_data)
 {
     uint8_t buf[BMX160_MAG_LEN];
@@ -1102,10 +1045,7 @@ HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag)
 
     st = imu_start_gyro_frame(read_accel, read_mag);
     if (st != HAL_OK)
-    {
-        imu_queue_stats.start_errors++;
         (void)Fault_Hal(FAULT_IMU_START, st, HAL_I2C_GetError(hi2c3_IMU));
-    }
     return st;
 }
 
@@ -1130,10 +1070,7 @@ static void imu_service_pending_read(void)
 
     const HAL_StatusTypeDef st = imu_start_gyro_frame(accel, mag);
     if (st != HAL_OK)
-    {
-        imu_queue_stats.start_errors++;
         (void)Fault_Hal(FAULT_IMU_START, st, HAL_I2C_GetError(hi2c3_IMU));
-    }
 }
 
 static void imu_finish_gyro_frame(void)
@@ -1299,7 +1236,6 @@ void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c)
 {
     if (hi2c == hi2c3_IMU)
     {
-        imu_queue_stats.i2c_errors++;
         Fault_Report(FAULT_I2C3,
                      ((hi2c->ErrorCode & HAL_I2C_ERROR_AF) != 0U) ? DRV_ERR_NACK : DRV_ERR_BUS,
                      hi2c->ErrorCode);

@@ -15,8 +15,6 @@
 #define IMU_RECOVER_RETRY_MS   50U
 #define IMU_STALL_TELEM_MS     20U
 
-volatile uint32_t g_imu_stall_cut_count = 0U;
-
 static void imu_stall_cut_motors(ControlSystem_t *sys)
 {
     FlightMode_ForceSafety(1U);
@@ -58,7 +56,7 @@ void FaultWatchdog_Update(SchedulerContext_t *ctx)
         if ((rec != HAL_OK) && (motors_cut == 0U))
         {
             motors_cut = 1U;
-            g_imu_stall_cut_count++;
+            Fault_Report(FAULT_IMU_STALL, Fault_FromHal(rec), FAULT_DET_IMU_STALL_CUT | age);
             imu_stall_cut_motors(sys);
         }
     }
@@ -66,7 +64,7 @@ void FaultWatchdog_Update(SchedulerContext_t *ctx)
     if ((motors_cut == 0U) && (IMU_MsSinceLastSample() >= IMU_STALL_CUT_MS))
     {
         motors_cut = 1U;
-        g_imu_stall_cut_count++;
+        Fault_Report(FAULT_IMU_STALL, DRV_ERR_TIMEOUT, FAULT_DET_IMU_STALL_CUT | IMU_MsSinceLastSample());
         imu_stall_cut_motors(sys);
     }
 

@@ -243,9 +243,6 @@ typedef struct {
 #define gamma_alpha  0.96f
 
 void IMU_InitBmx160(void);
-void IMU_ReadGyro(IMU_Data_t *imu_data);
-void IMU_ReadAccel(IMU_Data_t *imu_data);
-void IMU_ReadMag(IMU_Data_t *imu_data);
 void IMU_ReadMagBlocking(IMU_Data_t *imu_data);
 void IMU_CalibAccel(IMU_Data_t *imu);
 uint8_t IMU_MagCalSet(const int16_t q[MAG_CAL_N_VALUES]);
@@ -262,8 +259,6 @@ typedef struct {
     uint32_t overflow;
     uint32_t deferred;
     uint32_t dropped;
-    uint32_t start_errors;
-    uint32_t i2c_errors;
     uint32_t bus_recoveries;
     uint32_t baro_started;
 } IMU_QueueStats_t;

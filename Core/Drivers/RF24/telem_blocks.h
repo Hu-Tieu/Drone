@@ -105,6 +105,7 @@ typedef struct __attribute__((packed))
     uint16_t frames_built;
     uint16_t cfg_crc;
     uint8_t  filter_bypass;
+    uint16_t imu_gap;
 } TbStat_t;
 
 typedef struct __attribute__((packed))
@@ -120,7 +121,7 @@ _Static_assert(sizeof(TbBaro_t) == 8, "TbBaro size");
 _Static_assert(sizeof(TbGpsPos_t) == 19, "TbGpsPos size");
 _Static_assert(sizeof(TbGpsVel_t) == 19, "TbGpsVel size");
 _Static_assert(sizeof(TbTof_t) == 6, "TbTof size");
-_Static_assert(sizeof(TbStat_t) == 17, "TbStat size");
+_Static_assert(sizeof(TbStat_t) == 19, "TbStat size");
 _Static_assert(sizeof(TbContainer_t) == 32, "TbContainer size");
 
 typedef uint8_t (*TbLegacyBuilder_t)(uint8_t packet_id, uint8_t out[32], uint16_t seq);

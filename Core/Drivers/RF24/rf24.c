@@ -806,7 +806,7 @@ static void build_state(Packet1_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->ack_seq16 = g_last_pid_seq16;
     p->mode = (uint8_t)FlightMode_Get();
     p->drone_tick_ms = (uint16_t)(HAL_GetTick() & 0xFFFFU);
-    p->imu_gap_count = Scheduler_GetImuGapCount();
+    p->imu_gap_count = (uint8_t)(Scheduler_GetImuGapCount() & 0xFFU);
     if (sys == NULL)
         return;
 
@@ -1246,7 +1246,7 @@ static void buildDebugFrame(DebugFrame96_t *frame, uint16_t seq)
         c->duty_target[i] = (uint8_t)f32_to_u16_scaled(DebugMode_Target(i), TELEM_DBG_TARGET_SCALE);
     }
     a->hb_age_ms = DebugMode_HeartbeatAgeMs(now_ms);
-    a->imu_gap_count = Scheduler_GetImuGapCount();
+    a->imu_gap_count = (uint8_t)(Scheduler_GetImuGapCount() & 0xFFU);
     a->cmd_count = DebugMode_CommandCount();
     b->mag_seq = DebugMode_MagSeq();
     b->tof_sample_sequence = tof_sample_sequence;

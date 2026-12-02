@@ -42,6 +42,8 @@ typedef enum {
     FAULT_RF_MAX_RT,
     FAULT_RF_TX_STUCK,
     FAULT_RC_RESTART,
+    FAULT_LOOP_OVERRUN,
+    FAULT_TOF_INIT,
 
     FAULT_N
 } FaultSrc_t;
@@ -53,6 +55,8 @@ _Static_assert(FAULT_N <= 32, "fault bits must fit uint32_t");
  * ============================================================ */
 #define FAULT_DET_IMU_DROP_PENDING   1U
 #define FAULT_DET_IMU_DROP_QUEUE     2U
+
+#define FAULT_DET_IMU_STALL_CUT      0x80000000UL
 
 #define FAULT_DET_TOF_TX_DMA         1U
 #define FAULT_DET_TOF_HIST_DMA       2U

@@ -2,8 +2,12 @@
  *        runtime_diag.c - chan doan thoi gian / rung
  * ============================================================ */
 #include "6_Runtime/runtime_diag.h"
+#include "6_Runtime/scheduler.h"
+#include "5_Supervisor/fault_report.h"
 #include "main.h"
 #include <math.h>
+
+#define LOOP_OVERRUN_US     (1000000U / GYRO_UPDATE_HZ)
 
 /* ============================================================
  * Chan doan (telemetry Packet5, xem Diag_Snapshot)
@@ -18,6 +22,10 @@ static uint32_t diag_accel_n = 0U;
 
 void Diag_RecordTask(uint32_t cycles, uint8_t task_index)
 {
+    const uint32_t us = cycles / (SystemCoreClock / 1000000U);
+    if (us > LOOP_OVERRUN_US)
+        Fault_Report(FAULT_LOOP_OVERRUN, DRV_ERR_TIMEOUT,
+                     ((uint32_t)task_index << 24) | ((us > 0xFFFFFFU) ? 0xFFFFFFU : us));
     if (cycles > diag_loop_max_cyc)
     {
         diag_loop_max_cyc = cycles;
