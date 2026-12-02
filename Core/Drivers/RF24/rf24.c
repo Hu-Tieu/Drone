@@ -1164,9 +1164,10 @@ static void build_fault(Packet10_t *p, uint16_t seq)
     p->n_set = n_set;
 
     uint8_t filled = 0U;
+    const uint8_t start = cursor;
     for (uint8_t step = 0U; (step < (uint8_t)FAULT_N) && (filled < TELEM_FAULT_ENTRIES); step++)
     {
-        const uint8_t k = (uint8_t)((cursor + step) % (uint8_t)FAULT_N);
+        const uint8_t k = (uint8_t)((start + step) % (uint8_t)FAULT_N);
         if (((latched >> k) & 1UL) == 0U)
             continue;
         FaultEntry_t f;
