@@ -221,4 +221,4 @@ PC (`Visualize/telemetry_protocol.py`): `decode_packet10`, `FAULT_NAMES`, `fault
 | 4179a78 | IMU / GPS / RF trả `DrvStatus_t` |
 | dca2dc9 | ToF restart theo bước |
 | 31b1bca | `health.c/h`, nguồn 21 HEALTH, cờ P4 0x10/0x20/0x40, README này |
-| (commit này) | IMU đông cứng → IMU_STALL, `IMU_RestartSensors`, baro restart giãn dần |
+| b8a292b | IMU đông cứng → IMU_STALL, `IMU_RestartSensors`, baro restart giãn dần |
