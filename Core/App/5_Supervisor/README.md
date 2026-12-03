@@ -129,7 +129,8 @@ Chạy trong vòng chính (`app_main`), không phụ thuộc scheduler:
 
 1. Không có mẫu ≥ 15 ms → IMU_STALL (STALE), thử `IMU_BusRecover()` mỗi 50 ms.
 2. Recover thất bại, **hoặc** không có mẫu ≥ 100 ms → cắt motor, `FlightMode_ForceSafety`, báo IMU_STALL với bit31.
-3. Khi đã cắt, vẫn gửi telemetry mỗi 20 ms để PC thấy. Chặn ARM tới khi PC xóa ('FC').
+3. Suốt lúc IMU treo, watchdog tự gọi `NRF24_Send` mỗi 1 ms (task gyro không chạy nên không ai gửi). Chặn ARM tới khi PC xóa ('FC').
+4. Recover không chặn vòng chính: 9 xung SCL bằng delay µs (~0,1 ms), SDA/SCL vẫn thấp (board mất nguồn) → trả BUS ngay, không gọi HAL; còn lại chỉ 1 lệnh đọc timeout 2 ms.
 
 Đây là mức "terminate": không có IMU thì không giữ được thăng bằng.
 
@@ -138,6 +139,7 @@ Chạy trong vòng chính (`app_main`), không phụ thuộc scheduler:
 
 **Tự khởi tạo lại (chỉ ở SAFETY)**, `IMU_RestartSensors(which)`:
 - IMU không có mẫu ≥ 100 ms → khởi tạo lại BMX160 + BMP388 mỗi 1 s (IMU_INIT detail 0x20003).
+  Trước khi init, đọc thử chip ID (timeout 2 ms); chip không trả lời thì bỏ qua init. Init đầy đủ (~200 ms chặn) chỉ chạy khi chip đã trả lời.
 - Baro đứng > 1 s → chỉ BMP388, giãn 1 → 2 → 4 → 8 → 16 → 32 s (detail 0x20002); mỗi lần chặn bus ~30 ms → 1 IMU_STALL + 1 IMU_GAP.
 - Kiểm 2026-12-03 (log `Visualize/DEBUG/logs/20261203_sensor_powerloss_swd.txt`): rút/cắm board 9DOF khi MCU chạy → IMU tự chạy lại ~1 s sau khi cắm.
   **BMP388 không hồi phục** (NACK) tới khi ngắt nguồn hẳn cả MCU. Schematic SEN0252 (`00_Theory/IMU/Schematic.pdf`): CSB kéo lên 3V3 qua 10 kΩ nên không khóa SPI được;

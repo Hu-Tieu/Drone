@@ -14,7 +14,7 @@
 #define IMU_STALL_RECOVER_MS   15U
 #define IMU_STALL_CUT_MS       100U
 #define IMU_RECOVER_RETRY_MS   50U
-#define IMU_STALL_TELEM_MS     20U
+#define IMU_STALL_TELEM_MS     1U
 #define IMU_RESTART_RETRY_MS   1000U
 #define BARO_RESTART_STALE_MS  1000U
 #define BARO_RESTART_MAX_SHIFT 5U
@@ -117,10 +117,11 @@ void FaultWatchdog_Update(SchedulerContext_t *ctx)
     {
         MotorOutput_SetZero(&sys->signals.u_esc);
         MotorOutput_Write(&sys->signals.u_esc);
-        if ((now - last_telem_ms) >= IMU_STALL_TELEM_MS)
-        {
-            last_telem_ms = now;
-            (void)NRF24_Send();
-        }
+    }
+
+    if ((now - last_telem_ms) >= IMU_STALL_TELEM_MS)
+    {
+        last_telem_ms = now;
+        (void)NRF24_Send();
     }
 }

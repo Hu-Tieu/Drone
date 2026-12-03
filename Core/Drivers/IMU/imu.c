@@ -12,6 +12,8 @@
 I2C_HandleTypeDef *hi2c3_IMU      = &hi2c3;
 
 #define IMU_I2C_TIMEOUT_MS 20U
+#define IMU_I2C_PROBE_TIMEOUT_MS 2U
+#define I2C_RECOVERY_HALF_US 5U
 #define BMM150_WAIT_TIMEOUT_MS 50U
 
 static BMX160_t g_bmx160;
@@ -202,7 +204,16 @@ static HAL_StatusTypeDef baro_start_read(Baro_Data_t *target)
     return st;
 }
 
-static void I2C_BusRecovery(void)
+static void imu_delay_us(uint32_t us)
+{
+    const uint32_t t0 = Timebase_Cycles();
+    const uint32_t n = us * (SystemCoreClock / 1000000U);
+    while ((Timebase_Cycles() - t0) < n)
+    {
+    }
+}
+
+static uint8_t I2C_BusRecovery(void)
 {
     GPIO_InitTypeDef GPIO_InitStruct = {0};
 
@@ -220,23 +231,42 @@ static void I2C_BusRecovery(void)
     HAL_GPIO_Init(IMU_SDA_GPIO_Port, &GPIO_InitStruct);
 
     HAL_GPIO_WritePin(IMU_SDA_GPIO_Port, IMU_SDA_Pin, GPIO_PIN_SET);
-    HAL_Delay(1);
+    imu_delay_us(I2C_RECOVERY_HALF_US);
 
     for (int i = 0; i < 9; i++)
     {
         HAL_GPIO_WritePin(IMU_CLK_GPIO_Port, IMU_CLK_Pin, GPIO_PIN_RESET);
-        HAL_Delay(1);
+        imu_delay_us(I2C_RECOVERY_HALF_US);
 
         HAL_GPIO_WritePin(IMU_CLK_GPIO_Port, IMU_CLK_Pin, GPIO_PIN_SET);
-        HAL_Delay(1);
+        imu_delay_us(I2C_RECOVERY_HALF_US);
     }
 
     HAL_GPIO_WritePin(IMU_SDA_GPIO_Port, IMU_SDA_Pin, GPIO_PIN_RESET);
-    HAL_Delay(1);
+    imu_delay_us(I2C_RECOVERY_HALF_US);
     HAL_GPIO_WritePin(IMU_CLK_GPIO_Port, IMU_CLK_Pin, GPIO_PIN_SET);
-    HAL_Delay(1);
+    imu_delay_us(I2C_RECOVERY_HALF_US);
     HAL_GPIO_WritePin(IMU_SDA_GPIO_Port, IMU_SDA_Pin, GPIO_PIN_SET);
-    HAL_Delay(1);
+    imu_delay_us(I2C_RECOVERY_HALF_US);
+
+    return (uint8_t)((HAL_GPIO_ReadPin(IMU_SDA_GPIO_Port, IMU_SDA_Pin) == GPIO_PIN_SET) &&
+                     (HAL_GPIO_ReadPin(IMU_CLK_GPIO_Port, IMU_CLK_Pin) == GPIO_PIN_SET));
+}
+
+static uint8_t imu_bus_reset(void)
+{
+    (void)HAL_I2C_DeInit(hi2c3_IMU);
+    const uint8_t lines_ok = I2C_BusRecovery();
+    (void)HAL_I2C_Init(hi2c3_IMU);
+    return lines_ok;
+}
+
+static HAL_StatusTypeDef imu_probe_read(uint16_t addr, uint8_t reg, uint8_t *data)
+{
+    if (__HAL_I2C_GET_FLAG(hi2c3_IMU, I2C_FLAG_BUSY) != RESET)
+        return HAL_BUSY;
+    return HAL_I2C_Mem_Read(hi2c3_IMU, addr, reg, I2C_MEMADD_SIZE_8BIT,
+                            data, 1U, IMU_I2C_PROBE_TIMEOUT_MS);
 }
 
 static HAL_StatusTypeDef imu_i2c_check(HAL_StatusTypeDef st)
@@ -588,9 +618,11 @@ void IMU_BaroStaleCheck(const Baro_Data_t *baro)
 }
 
 DrvStatus_t IMU_InitBmx160(void) {
-    HAL_I2C_DeInit(hi2c3_IMU);
-    I2C_BusRecovery();
-    HAL_I2C_Init(hi2c3_IMU);
+    if (imu_bus_reset() == 0U)
+    {
+        Fault_Report(FAULT_IMU_INIT, DRV_ERR_BUS, (uint32_t)BMX160_ADDRESS << 8);
+        return DRV_ERR_BUS;
+    }
     HAL_Delay(10);
 	memset(&g_bmx160.trim, 0, sizeof(g_bmx160.trim));
     bmx160_soft_reset();
@@ -858,20 +890,21 @@ static void imu_clear_bus_state(void)
 DrvStatus_t IMU_BusRecover(void)
 {
     uint8_t pmu = 0U;
-    HAL_StatusTypeDef st;
+    HAL_StatusTypeDef st = HAL_ERROR;
 
     HAL_NVIC_DisableIRQ(TIM6_DAC_IRQn);
 
-    (void)HAL_I2C_DeInit(hi2c3_IMU);
-    I2C_BusRecovery();
-    (void)HAL_I2C_Init(hi2c3_IMU);
+    const uint8_t lines_ok = imu_bus_reset();
 
     imu_clear_bus_state();
     imu_queue_stats.bus_recoveries++;
 
-    st = bmx160_read(BMX160_REG_PMU_STATUS, &pmu);
+    if (lines_ok != 0U)
+        st = imu_probe_read(BMX160_ADDRESS, BMX160_REG_PMU_STATUS, &pmu);
     HAL_NVIC_EnableIRQ(TIM6_DAC_IRQn);
 
+    if (lines_ok == 0U)
+        return DRV_ERR_BUS;
     if (st != HAL_OK)
         return Fault_FromHal(st);
     return (bmx160_pmu_ok(pmu) != 0U) ? DRV_OK : DRV_ERR_DATA;
@@ -881,21 +914,31 @@ DrvStatus_t IMU_RestartSensors(uint8_t which)
 {
     DrvStatus_t st_imu = DRV_OK;
     DrvStatus_t st_baro = DRV_OK;
+    uint8_t id = 0U;
 
     HAL_NVIC_DisableIRQ(TIM6_DAC_IRQn);
     imu_clear_bus_state();
-    if ((which & IMU_RESTART_BMX160) != 0U)
+    const uint8_t lines_ok = imu_bus_reset();
+    if (lines_ok == 0U)
     {
-        st_imu = IMU_InitBmx160();
+        st_imu = DRV_ERR_BUS;
+        st_baro = DRV_ERR_BUS;
     }
-    else
+    if ((lines_ok != 0U) && ((which & IMU_RESTART_BMX160) != 0U))
     {
-        (void)HAL_I2C_DeInit(hi2c3_IMU);
-        I2C_BusRecovery();
-        (void)HAL_I2C_Init(hi2c3_IMU);
+        if ((imu_probe_read(BMX160_ADDRESS, BMX160_REG_CHIP_ID, &id) == HAL_OK) && (id == 0xD8U))
+            st_imu = IMU_InitBmx160();
+        else
+            st_imu = DRV_ERR_NACK;
     }
-    if ((which & IMU_RESTART_BMP388) != 0U)
-        st_baro = IMU_InitBmp388();
+    if ((lines_ok != 0U) && ((which & IMU_RESTART_BMP388) != 0U))
+    {
+        id = 0U;
+        if ((imu_probe_read(BMP388_ADDRESS, BMP388_REG_CHIP_ID, &id) == HAL_OK) && (id == 0x50U))
+            st_baro = IMU_InitBmp388();
+        else
+            st_baro = DRV_ERR_NACK;
+    }
     imu_clear_bus_state();
     g_last_sample_ms = HAL_GetTick();
     HAL_NVIC_EnableIRQ(TIM6_DAC_IRQn);
