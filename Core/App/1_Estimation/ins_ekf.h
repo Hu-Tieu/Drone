@@ -24,13 +24,16 @@
 #define INS_MAG          5U
 #define INS_ZUPT         6U
 #define INS_ZARU         7U
-#define INS_N_KIND       8U
+#define INS_GRAV         8U
+#define INS_N_KIND       9U
 
 #define INS_RESET_RUN_GV    10U
 #define INS_RESET_RUN_GP    10U
 #define INS_RESET_RUN_BARO  20U
 #define INS_RESET_RUN_TOF   20U
 #define INS_RESET_RUN_MAG   50U
+#define INS_RESET_RUN_ZUPT  4U
+#define INS_RESET_RUN_GRAV  50U
 
 #define INS_GAP_ACC_SIG  2.0f
 #define INS_GAP_GYR_SIG  0.5f
@@ -51,6 +54,7 @@ typedef struct {
     uint8_t use_mag;
     uint8_t use_zupt;
     uint8_t use_zaru;
+    uint8_t use_grav;
 
     float arw_g[3];
     float vrw_a[3];
@@ -74,6 +78,9 @@ typedef struct {
     float sig_mag_yaw;
     float sig_zupt;
     float zaru_window;
+    float sig_grav;
+    float k_grav;
+    float noaid_s;
 
     float gate[INS_N_KIND];
 
@@ -84,6 +91,7 @@ typedef struct {
     float p0_yaw_nomag;
     float p0_bg;
     float p0_ba;
+    float p0_ba_xy;
     float p0_bbaro;
     float p_floor;
 } InsCfg_t;
@@ -121,6 +129,8 @@ typedef struct {
     uint8_t has_duty;
     float duty;
     uint32_t n_reset;
+    uint8_t noaid;
+    float g_ref;
 } InsEkf_t;
 
 void InsCfg_Default(InsCfg_t *c);

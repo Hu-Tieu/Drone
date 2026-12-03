@@ -19,8 +19,9 @@
 #define INS_STAT_GYRO_STD     (0.5f * INS_PI / 180.0f)
 #define INS_STAT_ACC_DEV      0.1f
 #define INS_ZARU_BLOCKS       2U
+#define INS_GRAV_N            20U
 
-#define INS_CKPT_VER          1U
+#define INS_CKPT_VER          2U
 #define INS_CKPT_MAX          1800U
 
 typedef struct {
@@ -77,6 +78,14 @@ typedef struct {
     InsStat_t stat;
     uint8_t use_stat;
     float stat_g;
+
+    uint32_t grav_n;
+    uint32_t grav_t0;
+    uint32_t grav_dsum;
+    double grav_sf[3];
+    uint32_t t_aid;
+    uint8_t has_aid;
+    uint32_t noaid_ticks;
 
     uint8_t deferred;
     uint8_t busy;

@@ -27,13 +27,18 @@
 #define INS_FLAG_HAS_MAG         0x04U
 #define INS_FLAG_MOTORS_OFF      0x08U
 #define INS_FLAG_NAN             0x10U
+#define INS_FLAG_CF_ONLY         0x20U
+#define INS_FLAG_CTRL            0x40U
+#define INS_FLAG_NOAID           0x80U
 
 #define INS_USE_BGPS             0x0100U
 #define INS_USE_BBARO            0x0200U
+#define INS_USE_GRAV             0x0400U
 #define INS_USE_ALL_MEAS         0x00FEU
 
 #define INS_EG_FLAG_QUANT        0x0001U
 #define INS_EG_FLAG_ENABLE       0x0002U
+#define INS_EG_FLAG_CF_ONLY      0x0004U
 
 #define INS_APP_CKPT_PERIOD      50000U
 #define INS_APP_CKPT_CHUNK       24U

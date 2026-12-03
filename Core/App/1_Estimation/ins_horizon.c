@@ -17,11 +17,13 @@ void InsHz_Init(InsHz_t *h, const InsCfg_t *cfg, const InsNom_t *x0, const float
     h->lag = h->gps_delay + INS_LAG_MARGIN_TICKS;
     h->use_stat = (uint8_t)(cfg->use_zupt || cfg->use_zaru);
     h->stat_g = cfg->g;
+    h->noaid_ticks = (uint32_t)lroundf(cfg->noaid_s / INS_TICK_S);
 }
 
 void InsHz_SetStatG(InsHz_t *h, float g)
 {
     h->stat_g = g;
+    h->ekf.g_ref = g;
 }
 
 /* ============================================================
@@ -201,6 +203,30 @@ static void stat_push(InsHz_t *h, uint32_t t, const float w[3], const float f[3]
 }
 
 /* ============================================================
+ *                     GRAVITY ACCUMULATOR
+ * ============================================================ */
+static void grav_push(InsHz_t *h, uint32_t t, const float f[3])
+{
+    if (h->grav_n == 0U)
+    {
+        h->grav_t0 = t;
+        h->grav_dsum = 0U;
+        h->grav_sf[0] = h->grav_sf[1] = h->grav_sf[2] = 0.0;
+    }
+    h->grav_dsum += t - h->grav_t0;
+    for (int i = 0; i < 3; i++)
+        h->grav_sf[i] += (double)f[i];
+    h->grav_n++;
+    if (h->grav_n < INS_GRAV_N)
+        return;
+    const float z[3] = { (float)(h->grav_sf[0] / (double)INS_GRAV_N),
+                         (float)(h->grav_sf[1] / (double)INS_GRAV_N),
+                         (float)(h->grav_sf[2] / (double)INS_GRAV_N) };
+    h->grav_n = 0U;
+    InsHz_PushMeas(h, INS_GRAV, h->grav_t0 + h->grav_dsum / INS_GRAV_N, z, 3U);
+}
+
+/* ============================================================
  *                          STEP
  * ============================================================ */
 static void step_end(InsHz_t *h)
@@ -243,6 +269,7 @@ static void step_begin(InsHz_t *h, const InsImu_t *s)
     h->t_ekf = s->t;
     h->has_t = 1U;
     h->t_cur = s->t;
+    e->noaid = (uint8_t)(!h->has_aid || tdiff(s->t, h->t_aid) > (int32_t)h->noaid_ticks);
     h->nq_due = h->nq;
     h->fkind = 1U;
     h->fi = 0U;
@@ -278,6 +305,11 @@ static void step_fuse_one(InsHz_t *h)
                 gnd_init(e, m->z[0]);
             InsUpd_t u[3];
             const uint8_t n = InsEkf_Fuse(e, m->kind, m->z, u);
+            if (m->kind == INS_GV && n == 3U && u[0].accepted && u[1].accepted && u[2].accepted)
+            {
+                h->t_aid = h->t_cur;
+                h->has_aid = 1U;
+            }
             if (h->on_upd != NULL && n > 0U)
                 h->on_upd(h->cb_ctx, h->t_cur, u, n);
             return;
@@ -321,6 +353,8 @@ void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], u
 {
     if (h->use_stat)
         stat_push(h, t, w, f, motors_off);
+    if (h->ekf.cfg->use_grav)
+        grav_push(h, t, f);
     if (h->imu_n >= INS_IMU_BUF)
     {
         finish_step(h);
@@ -509,6 +543,14 @@ uint32_t InsHz_CkptSave(const InsHz_t *h, uint8_t *buf, uint32_t cap)
     ser_put(&s, &h->stat_g, sizeof(float));
     ser_u32(&s, h->imu_overflow);
     ser_u32(&s, h->q_overflow);
+    ser_u8(&s, e->noaid);
+    ser_put(&s, &e->g_ref, sizeof(float));
+    ser_u8(&s, h->has_aid);
+    ser_u32(&s, h->t_aid);
+    ser_u32(&s, h->grav_n);
+    ser_u32(&s, h->grav_t0);
+    ser_u32(&s, h->grav_dsum);
+    ser_put(&s, h->grav_sf, sizeof(h->grav_sf));
     return s.ok ? s.n : 0U;
 }
 
@@ -591,6 +633,14 @@ uint8_t InsHz_CkptLoad(InsHz_t *h, const InsCfg_t *cfg, const uint8_t *buf, uint
     ser_get(&s, &h->stat_g, sizeof(float));
     h->imu_overflow = get_u32(&s);
     h->q_overflow = get_u32(&s);
+    e->noaid = get_u8(&s);
+    ser_get(&s, &e->g_ref, sizeof(float));
+    h->has_aid = get_u8(&s);
+    h->t_aid = get_u32(&s);
+    h->grav_n = get_u32(&s);
+    h->grav_t0 = get_u32(&s);
+    h->grav_dsum = get_u32(&s);
+    ser_get(&s, h->grav_sf, sizeof(h->grav_sf));
     return (uint8_t)(s.ok && s.n == n);
 }
 

@@ -26,11 +26,12 @@ void InsCfg_Default(InsCfg_t *c)
     c->use_mag = 1U;
     c->use_zupt = 1U;
     c->use_zaru = 1U;
+    c->use_grav = 1U;
 
     c->arw_g[0] = 9.4e-5f;   c->arw_g[1] = 10.3e-5f;  c->arw_g[2] = 8.4e-5f;
     c->vrw_a[0] = 1.16e-3f;  c->vrw_a[1] = 1.07e-3f;  c->vrw_a[2] = 1.26e-3f;
     c->rw_bg[0] = 4.8e-6f;   c->rw_bg[1] = 4.8e-6f;   c->rw_bg[2] = 1.9e-6f;
-    c->rw_ba[0] = 9e-4f;     c->rw_ba[1] = 9e-4f;     c->rw_ba[2] = 9e-4f;
+    c->rw_ba[0] = 9e-5f;     c->rw_ba[1] = 9e-5f;     c->rw_ba[2] = 9e-4f;
     c->gm_sig_gps[0] = 1.0f; c->gm_sig_gps[1] = 1.1f; c->gm_sig_gps[2] = 1.8f;
     c->gm_tau_gps[0] = 100.0f; c->gm_tau_gps[1] = 70.0f; c->gm_tau_gps[2] = 96.0f;
     c->rw_bbaro = 0.045f;
@@ -47,8 +48,11 @@ void InsCfg_Default(InsCfg_t *c)
     c->tof_min_m = 0.05f;
     c->tof_max_m = 3.0f;
     c->sig_mag_yaw = 5.0f * DEG2RAD;
-    c->sig_zupt = 0.01f;
+    c->sig_zupt = 0.05f;
     c->zaru_window = 1.0f;
+    c->sig_grav = 0.15f;
+    c->k_grav = 2.0f;
+    c->noaid_s = 2.0f;
 
     for (uint32_t k = 0; k < INS_N_KIND; k++)
         c->gate[k] = 5.0f;
@@ -60,6 +64,7 @@ void InsCfg_Default(InsCfg_t *c)
     c->p0_yaw_nomag = 180.0f * DEG2RAD;
     c->p0_bg = 1e-4f;
     c->p0_ba = 0.1f;
+    c->p0_ba_xy = 0.02f;
     c->p0_bbaro = 1.0f;
     c->p_floor = 1e-12f;
 }
@@ -72,9 +77,11 @@ void InsCfg_P0Diag(const InsCfg_t *c, uint8_t has_mag, float out[INS_N])
         out[INS_IP + i] = c->p0_p * c->p0_p;
         out[INS_IV + i] = c->p0_v * c->p0_v;
         out[INS_IBG + i] = c->p0_bg * c->p0_bg;
-        out[INS_IBA + i] = c->p0_ba * c->p0_ba;
         out[INS_IBGPS + i] = c->gm_sig_gps[i] * c->gm_sig_gps[i];
     }
+    out[INS_IBA + 0] = c->p0_ba_xy * c->p0_ba_xy;
+    out[INS_IBA + 1] = c->p0_ba_xy * c->p0_ba_xy;
+    out[INS_IBA + 2] = c->p0_ba * c->p0_ba;
     out[INS_IA + 0] = c->p0_rp * c->p0_rp;
     out[INS_IA + 1] = c->p0_rp * c->p0_rp;
     out[INS_IA + 2] = yaw * yaw;
@@ -131,6 +138,8 @@ void InsEkf_Init(InsEkf_t *e, const InsCfg_t *cfg, const InsNom_t *x0, const flo
         e->qc[12 + i] = 2.0f * cfg->gm_sig_gps[i] * cfg->gm_sig_gps[i] / cfg->gm_tau_gps[i];
     }
     e->qc[15] = cfg->rw_bbaro * cfg->rw_bbaro;
+    e->noaid = 1U;
+    e->g_ref = cfg->g;
     mask_P(e);
 }
 
@@ -381,6 +390,25 @@ uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3],
             r[i] = c->arw_g[i] * c->arw_g[i] / c->zaru_window;
         }
         return 3U;
+    case INS_GRAV:
+    {
+        if (!e->noaid)
+            return 0U;
+        const float g = e->g_ref;
+        u[0] = R[2][0]; u[1] = R[2][1]; u[2] = R[2][2];
+        const float zn = sqrtf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+        const float s = c->sig_grav + c->k_grav * fabsf(zn - g);
+        ins_skew(u, S);
+        for (int i = 0; i < 2; i++)
+        {
+            y[i] = z[i] - (-g * u[i] + x->ba[i]);
+            for (int j = 0; j < 3; j++)
+                H[i][INS_IA + j] = -g * S[i][j];
+            H[i][INS_IBA + i] = 1.0f;
+            r[i] = s * s;
+        }
+        return 2U;
+    }
     default:
         return 0U;
     }
@@ -421,7 +449,14 @@ static float h_p_ht(const float (*P)[INS_N], const float H[INS_N])
     return s;
 }
 
-static void update_scalar(InsEkf_t *e, float y, const float H[INS_N], float r)
+static uint8_t k_allowed(uint8_t kind, int i)
+{
+    if (kind == INS_TOF)
+        return (uint8_t)(i < INS_IA || i == INS_IBA + 2 || i == INS_IBBARO);
+    return 1U;
+}
+
+static void update_scalar(InsEkf_t *e, uint8_t kind, float y, const float H[INS_N], float r)
 {
     float (*P)[INS_N] = e->P;
     float hp[INS_N], K[INS_N], dx[INS_N];
@@ -437,7 +472,7 @@ static void update_scalar(InsEkf_t *e, float y, const float H[INS_N], float r)
         S += H[i] * hp[i];
     const float inv = 1.0f / S;
     for (int i = 0; i < INS_N; i++)
-        K[i] = e->active[i] ? hp[i] * inv : 0.0f;
+        K[i] = (e->active[i] && k_allowed(kind, i)) ? hp[i] * inv : 0.0f;
     for (int i = 0; i < INS_N; i++)
         for (int j = 0; j < INS_N; j++)
             P[i][j] = P[i][j] - K[i] * hp[j] - hp[i] * K[j] + S * K[i] * K[j];
@@ -465,6 +500,8 @@ static uint16_t reset_run_max(uint8_t kind)
     case INS_BARO: return INS_RESET_RUN_BARO;
     case INS_TOF:  return INS_RESET_RUN_TOF;
     case INS_MAG:  return INS_RESET_RUN_MAG;
+    case INS_ZUPT: return INS_RESET_RUN_ZUPT;
+    case INS_GRAV: return INS_RESET_RUN_GRAV;
     default:       return 0U;
     }
 }
@@ -509,7 +546,7 @@ uint8_t InsEkf_Fuse(InsEkf_t *e, uint8_t kind, const float *z, InsUpd_t out[3])
     {
         if (i > 0U)
             (void)InsEkf_Eval(e, kind, z, y, H, r);
-        update_scalar(e, y[i], H[i], r[i]);
+        update_scalar(e, kind, y[i], H[i], r[i]);
         out[i].accepted = 1U;
     }
     return m;
@@ -588,6 +625,38 @@ void InsEkf_ResetFor(InsEkf_t *e, uint8_t kind, const float *z)
             e->P[j][INS_IA + 2] = 0.0f;
         }
         e->P[INS_IA + 2][INS_IA + 2] = c->sig_mag_yaw * c->sig_mag_yaw;
+        break;
+    }
+    case INS_ZUPT:
+        for (int i = 0; i < 3; i++)
+        {
+            x->v[i] = 0.0f;
+            var[i] = (2.0f * c->sig_zupt) * (2.0f * c->sig_zupt);
+        }
+        reset_block(e, INS_IV, 3, var);
+        break;
+    case INS_GRAV:
+    {
+        float fb[3], roll, pitch, yaw;
+        for (int i = 0; i < 3; i++)
+            fb[i] = z[i] - x->ba[i];
+        const float nf = sqrtf(fb[0] * fb[0] + fb[1] * fb[1] + fb[2] * fb[2]);
+        float sp = fb[0] / nf;
+        if (sp > 1.0f) sp = 1.0f;
+        if (sp < -1.0f) sp = -1.0f;
+        ins_q_to_euler(x->q, &roll, &pitch, &yaw);
+        roll = atan2f(-fb[1], -fb[2]);
+        pitch = asinf(sp);
+        ins_euler_to_q(roll, pitch, yaw, x->q);
+        for (int k = 0; k < 2; k++)
+            for (int j = 0; j < INS_N; j++)
+            {
+                e->P[INS_IA + k][j] = 0.0f;
+                e->P[j][INS_IA + k] = 0.0f;
+            }
+        const float sa = 2.0f * c->sig_grav / e->g_ref;
+        e->P[INS_IA][INS_IA] = sa * sa;
+        e->P[INS_IA + 1][INS_IA + 1] = sa * sa;
         break;
     }
     default:

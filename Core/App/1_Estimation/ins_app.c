@@ -79,6 +79,7 @@ static void apply_use_mask(void)
     g_cfg.use_zaru = use_kind(INS_ZARU);
     g_cfg.use_bgps = (uint8_t)((g_st.use_mask & INS_USE_BGPS) != 0U);
     g_cfg.use_bbaro = (uint8_t)((g_st.use_mask & INS_USE_BBARO) != 0U);
+    g_cfg.use_grav = (uint8_t)((g_st.use_mask & INS_USE_GRAV) != 0U);
     g_cfg_crc = crc_bytes(0U, &g_cfg, sizeof(g_cfg));
 }
 
@@ -96,6 +97,7 @@ static uint16_t default_use_mask(void)
     if (c.use_zaru) m |= (uint16_t)(1U << INS_ZARU);
     if (c.use_bgps) m |= INS_USE_BGPS;
     if (c.use_bbaro) m |= INS_USE_BBARO;
+    if (c.use_grav) m |= INS_USE_GRAV;
     return m;
 }
 
@@ -104,7 +106,7 @@ static void start_align(void)
     InsAlign_Reset(&g_align);
     g_st.state = ((g_st.flags & INS_FLAG_ENABLE) != 0U) ? INS_ST_ALIGN : INS_ST_OFF;
     g_st.align_n = 0U;
-    g_st.flags &= (uint8_t)~(INS_FLAG_HAS_MAG | INS_FLAG_NAN);
+    g_st.flags &= (uint8_t)~(INS_FLAG_HAS_MAG | INS_FLAG_NAN | INS_FLAG_NOAID);
     g_st.run_id++;
     memset(g_st.t_in, 0, sizeof(g_st.t_in));
     g_ck_len = 0U;
@@ -180,9 +182,11 @@ void InsApp_Init(void)
 
 uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags)
 {
-    g_st.use_mask = (uint16_t)(use_mask & (INS_USE_ALL_MEAS | INS_USE_BGPS | INS_USE_BBARO));
+    g_st.use_mask = (uint16_t)(use_mask & (INS_USE_ALL_MEAS | INS_USE_BGPS | INS_USE_BBARO | INS_USE_GRAV));
     g_st.flags = (uint8_t)(((flags & INS_EG_FLAG_QUANT) ? INS_FLAG_QUANT : 0U) |
-                           ((flags & INS_EG_FLAG_ENABLE) ? INS_FLAG_ENABLE : 0U));
+                           ((flags & INS_EG_FLAG_ENABLE) ? INS_FLAG_ENABLE : 0U) |
+                           ((flags & INS_EG_FLAG_CF_ONLY) ? INS_FLAG_CF_ONLY : 0U) |
+                           (g_st.flags & INS_FLAG_CTRL));
     apply_use_mask();
     start_align();
     return 1U;
@@ -303,6 +307,10 @@ uint8_t InsApp_Service(void)
             start_align();
             return 0U;
         }
+        if (g_hz.ekf.noaid)
+            g_st.flags |= INS_FLAG_NOAID;
+        else
+            g_st.flags &= (uint8_t)~INS_FLAG_NOAID;
     }
     return more;
 }
