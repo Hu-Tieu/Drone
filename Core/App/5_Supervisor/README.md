@@ -195,7 +195,7 @@ PC (`Visualize/telemetry_protocol.py`): `decode_packet10`, `FAULT_NAMES`, `fault
 
 - Bay thử RC failsafe (bay thấp ~1 m, tắt tay).
 - Khi có EKF19: thêm `HLT_EST` (NIS / reject_run), mode GPS-hold cần GPS + EST; mất GPS khi hold → về alt-hold.
-- Health/cảnh báo chưa kiểm trên phần cứng (build mới sau dca2dc9).
+- Health/cảnh báo: đã flash 31b1bca, đọc SWD ở SAFETY đúng (health 0x5F khi tay tắt, warn 0). Chưa kiểm cảnh báo khi ARM (IDLE trên bàn: rút baro / chờ ADC).
 - Telemetry theo danh sách biến (plan C) sẽ thay P4/P10; `health` và `warn` nên thành biến riêng.
 
 ## 12. Lịch sử commit (nhánh `attitude-ekf`)
@@ -210,4 +210,4 @@ PC (`Visualize/telemetry_protocol.py`): `decode_packet10`, `FAULT_NAMES`, `fault
 | b7cc154, c9012e8 | `arm_check` + giấy phép 'AR', ADC giữ giá trị cuối; sửa race tuổi mẫu IMU |
 | 4179a78 | IMU / GPS / RF trả `DrvStatus_t` |
 | dca2dc9 | ToF restart theo bước |
-| (chưa commit) | `health.c/h`, nguồn 21 HEALTH, cờ P4 0x10/0x20/0x40, README này |
+| 31b1bca | `health.c/h`, nguồn 21 HEALTH, cờ P4 0x10/0x20/0x40, README này |
