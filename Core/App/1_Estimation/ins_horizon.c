@@ -58,6 +58,17 @@ float InsAlign_FNorm(const InsAlign_t *a)
     return (float)sqrt(f0 * f0 + f1 * f1 + f2 * f2);
 }
 
+uint8_t InsAlign_Still(const InsAlign_t *a, const float w[3], const float f[3])
+{
+    const float wn = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if (!(wn <= INS_ALIGN_GYRO_MAX))
+        return 0U;
+    if (a->n == 0U)
+        return 1U;
+    const float fn = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    return (uint8_t)(fabsf(fn - InsAlign_FNorm(a)) <= INS_ALIGN_ACC_DEV);
+}
+
 uint8_t InsAlign_Finish(const InsAlign_t *a, const InsCfg_t *cfg, uint8_t use_mag, InsNom_t *x0, float p0_diag[INS_N])
 {
     if (a->n == 0U)

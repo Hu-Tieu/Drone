@@ -101,7 +101,11 @@ typedef struct {
     uint32_t n_mag;
 } InsAlign_t;
 
+#define INS_ALIGN_GYRO_MAX   0.05f
+#define INS_ALIGN_ACC_DEV    0.5f
+
 void InsAlign_Reset(InsAlign_t *a);
+uint8_t InsAlign_Still(const InsAlign_t *a, const float w[3], const float f[3]);
 void InsAlign_PushImu(InsAlign_t *a, const float w[3], const float f[3]);
 void InsAlign_PushMag(InsAlign_t *a, const float m[3]);
 float InsAlign_FNorm(const InsAlign_t *a);

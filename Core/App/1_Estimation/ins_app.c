@@ -245,6 +245,12 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
             start_align();
             return;
         }
+        if (!InsAlign_Still(&g_align, w, f))
+        {
+            InsAlign_Reset(&g_align);
+            g_st.align_n = 0U;
+            return;
+        }
         if (g_st.align_n == 0U)
             g_st.t_align0 = t01;
         InsAlign_PushImu(&g_align, w, f);
