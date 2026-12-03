@@ -15,6 +15,7 @@
 #include "5_Supervisor/arm_check.h"
 #include "5_Supervisor/health.h"
 #include "5_Supervisor/battery_monitor.h"
+#include "1_Estimation/ins_app.h"
 #include <string.h>
 #include <math.h>
 
@@ -108,7 +109,8 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     gyro_pipeline_count++;
 
     Prefilter_ApplyTempComp(sys, imu_mode);
-    TelemBlocks_OnGyro(&sys->sensor.imu);
+    InsApp_OnGyro(&sys->sensor.imu);
+    const uint32_t t_imu01 = (imu_mode >= 1U) ? TelemBlocks_Tick01FromCyc(t_sample) : 0U;
 
     sys->state.dt_gyro = loop_clock_dt(&clk_gyro, t_sample, 1.0f / (float)GYRO_UPDATE_HZ);
     if (sys->state.dt_gyro > IMU_GAP_RATIO / (float)GYRO_UPDATE_HZ)
@@ -230,7 +232,13 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (imu_mode >= 1U) {
         sys->state.dt_accel = loop_clock_dt(&clk_accel, t_sample, 1.0f / (float)ACCEL_UPDATE_HZ);
 
-        TelemBlocks_OnAccel(&sys->sensor.imu);
+        {
+            float gyro_mean[3];
+            InsApp_OnAccel(&sys->sensor.imu, t_imu01,
+                           (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY), gyro_mean);
+            TelemBlocks_OnAccel(&sys->sensor.imu, t_imu01, gyro_mean);
+            Scheduler_SetFlagFromISR(FLAG_INS);
+        }
         Prefilter_Accel(&sys->sensor, &sys->state, &sys->accel_lpf);
         {
             const float dx = sys->sensor.imu.ax - (sys->state.accel_body.x + sys->state.accel_offset.x);
@@ -289,7 +297,11 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
         (void)IMU_ReadBaro(&sys->sensor.baro);
         IMU_BaroStaleCheck(&sys->sensor.baro);
-        TelemBlocks_OnBaro(&sys->sensor.baro);
+        {
+            const uint32_t t_baro01 = TelemBlocks_Tick01();
+            TelemBlocks_OnBaro(&sys->sensor.baro, t_baro01);
+            InsApp_OnBaro(sys->sensor.baro.pressure, t_baro01);
+        }
         Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);
     }
      /* ============================================================
@@ -298,7 +310,8 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     if (imu_mode == 2U)
     {
         DebugMode_MagSample();
-        TelemBlocks_OnMag(&sys->sensor.imu);
+        TelemBlocks_OnMag(&sys->sensor.imu, t_imu01);
+        InsApp_OnMag(&sys->sensor.imu, t_imu01);
         Prefilter_Mag(&sys->sensor, &sys->state, &sys->mag_lpf);
         Attitude_Update(&sys->state, &sys->estimator, MAG_ANGLE);
         AttEkf_UpdateMag(&sys->att_ekf, &sys->state);
@@ -341,7 +354,9 @@ static void handle_gps(SchedulerContext_t *ctx) {
     if (GPS_Process(&sys->sensor.gps) != 0U)
     {
         GpsNav_Update(&sys->gps_nav, &sys->sensor.gps, (uint8_t)(FlightMode_Get() >= SYSTEM_MODE_TEST));
-        TelemBlocks_OnGps(&sys->sensor.gps);
+        const uint32_t t_gps01 = TelemBlocks_Tick01();
+        TelemBlocks_OnGps(&sys->sensor.gps, t_gps01);
+        InsApp_OnGps(&sys->sensor.gps, t_gps01);
     }
 }
 
@@ -359,7 +374,9 @@ static void handle_tof(SchedulerContext_t *ctx) {
     tof_sample_sequence = (uint16_t)(epoch | sample_count |
         (sample_valid != 0U ? 0x8000U : 0U));
     sys->sensor.distance = tof_last_distance_mm;
-    TelemBlocks_OnTof((int16_t)tof_last_distance_mm, tof_sample_sequence);
+    const uint32_t t_tof01 = TelemBlocks_Tick01();
+    TelemBlocks_OnTof((int16_t)tof_last_distance_mm, tof_sample_sequence, t_tof01);
+    InsApp_OnTof((int16_t)tof_last_distance_mm, sample_valid, t_tof01);
 }
 
 static void handle_lower(SchedulerContext_t *ctx) {
@@ -378,6 +395,12 @@ static void handle_lower(SchedulerContext_t *ctx) {
     GPS_ServiceConfig((uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
 }
 
+static void handle_ins(SchedulerContext_t *ctx) {
+    (void)ctx;
+    if (InsApp_Service() != 0U)
+        Scheduler_SetFlagFromISR(FLAG_INS);
+}
+
 /* ============================================================
  *                      Scheduler table
  * ============================================================ */
@@ -390,6 +413,7 @@ const SchedulerTask_t scheduler_tasks[] = {
     {FLAG_GPS,               handle_gps},
     {FLAG_VL53CX_IRQ,        handle_tof},
     {FLAG_LOWER_LOOP,        handle_lower},
+    {FLAG_INS,               handle_ins},
 };
 const int num_scheduler_tasks = sizeof(scheduler_tasks) / sizeof(scheduler_tasks[0]);
 

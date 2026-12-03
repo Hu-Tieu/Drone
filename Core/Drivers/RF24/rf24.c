@@ -12,6 +12,7 @@
 #include "5_Supervisor/health.h"
 #include "telem_blocks.h"
 #include "1_Estimation/sensor_prefilter.h"
+#include "1_Estimation/ins_app.h"
 #include <string.h>
 #include <stddef.h>
 #include <math.h>
@@ -603,6 +604,18 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
         {
             const uint8_t ok = ArmCheck_Grant();
             g_last_pid_code = (ok != 0U) ? ARM_PERMIT_ACK_CODE : ARM_PERMIT_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
+        if (pkt.values[0] == (int16_t)RX_INS_CFG_MAGIC)
+        {
+            const SystemMode_t m = FlightMode_Get();
+            uint8_t ok = (uint8_t)((m == SYSTEM_MODE_SAFETY) || (m == SYSTEM_MODE_SAFETY1) ||
+                                   (m == SYSTEM_MODE_DEBUG));
+            if (ok != 0U)
+                ok = InsApp_Command((uint16_t)pkt.values[1], (uint16_t)pkt.values[2]);
+            g_last_pid_code = (ok != 0U) ? INS_CFG_ACK_CODE : INS_CFG_REJECT_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
             return (ok != 0U);
         }

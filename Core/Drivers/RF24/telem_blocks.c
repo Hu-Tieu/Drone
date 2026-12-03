@@ -3,6 +3,8 @@
 #include "main.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include "6_Runtime/task_table.h"
+#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_quat.h"
 #include <string.h>
 
 /* ============================================================
@@ -30,8 +32,11 @@ static TbImu_t g_imu_q[TB_IMU_QUEUE];
 static uint8_t g_imu_head = 0U;
 static uint8_t g_imu_count = 0U;
 static uint8_t g_imu_queue_max = 0U;
-static float g_gyro_sum[3];
-static uint8_t g_gyro_n = 0U;
+
+static TbEkfInnov_t g_innov_q[TB_INNOV_QUEUE];
+static uint8_t g_innov_head = 0U;
+static uint8_t g_innov_count = 0U;
+static uint16_t g_innov_lost = 0U;
 
 static TbMag_t g_mag;
 static TbBaro_t g_baro;
@@ -48,7 +53,7 @@ static uint16_t g_frames_built = 0U;
 /* ============================================================
  *                        HELPERS
  * ============================================================ */
-static uint16_t tb_now01(void)
+uint32_t TelemBlocks_Tick01(void)
 {
     uint32_t ms, val;
     do {
@@ -57,14 +62,27 @@ static uint16_t tb_now01(void)
     } while (ms != HAL_GetTick());
     const uint32_t load = SysTick->LOAD + 1U;
     const uint32_t frac = ((load - 1U - val) * 10U) / load;
-    return (uint16_t)(ms * 10U + frac);
+    return ms * 10U + frac;
 }
 
-static uint16_t tb_time01_from_cyc(uint32_t t_cyc)
+uint32_t TelemBlocks_Tick01FromCyc(uint32_t t_cyc)
 {
     const uint32_t cyc_per_01ms = SystemCoreClock / 10000U;
     const uint32_t age = (DWT->CYCCNT - t_cyc) / cyc_per_01ms;
-    return (uint16_t)(tb_now01() - (uint16_t)age);
+    return TelemBlocks_Tick01() - age;
+}
+
+static uint16_t tb_now01(void)
+{
+    return (uint16_t)TelemBlocks_Tick01();
+}
+
+static uint16_t tb_u16f(float v, float scale)
+{
+    const float s = v * scale;
+    if (!(s >= 0.0f))
+        return 0U;
+    return (s > 65535.0f) ? 65535U : (uint16_t)s;
 }
 
 static int16_t tb_i16(float v, float scale)
@@ -222,8 +240,9 @@ uint8_t TelemBlocks_ConfigChunk(uint8_t profile, uint8_t flags, uint8_t n, const
         g_imu_count = 0U;
         g_imu_head = 0U;
         g_imu_queue_max = 0U;
-        g_gyro_n = 0U;
-        g_gyro_sum[0] = g_gyro_sum[1] = g_gyro_sum[2] = 0.0f;
+        g_innov_count = 0U;
+        g_innov_head = 0U;
+        g_innov_lost = 0U;
         g_imu_dropped = g_sample_overwritten = g_record_deferred = 0U;
     }
     return 1U;
@@ -247,25 +266,10 @@ static void tb_mark(uint8_t id)
     e->pending = 1U;
 }
 
-void TelemBlocks_OnGyro(const IMU_Data_t *imu)
+void TelemBlocks_OnAccel(const IMU_Data_t *imu, uint32_t t01, const float gm[3])
 {
     if (g_profile != TB_PROFILE_BLOCKS)
         return;
-    g_gyro_sum[0] += imu->gx;
-    g_gyro_sum[1] += imu->gy;
-    g_gyro_sum[2] += imu->gz;
-    g_gyro_n++;
-}
-
-void TelemBlocks_OnAccel(const IMU_Data_t *imu)
-{
-    if (g_profile != TB_PROFILE_BLOCKS)
-        return;
-    const float n = (g_gyro_n > 0U) ? (float)g_gyro_n : 1.0f;
-    const float gm[3] = { g_gyro_sum[0] / n, g_gyro_sum[1] / n, g_gyro_sum[2] / n };
-    g_gyro_sum[0] = g_gyro_sum[1] = g_gyro_sum[2] = 0.0f;
-    g_gyro_n = 0U;
-
     if (tb_take(tb_find(TB_GRP_IMU)) == 0U)
         return;
 
@@ -276,7 +280,7 @@ void TelemBlocks_OnAccel(const IMU_Data_t *imu)
         tb_inc(&g_imu_dropped);
     }
     TbImu_t *s = &g_imu_q[(g_imu_head + g_imu_count) % TB_IMU_QUEUE];
-    s->t01 = tb_time01_from_cyc(imu->t_cyc);
+    s->t01 = (uint16_t)t01;
     s->acc[0] = tb_i16(imu->ax, TB_IMU_ACC_SCALE);
     s->acc[1] = tb_i16(imu->ay, TB_IMU_ACC_SCALE);
     s->acc[2] = tb_i16(imu->az, TB_IMU_ACC_SCALE);
@@ -289,11 +293,11 @@ void TelemBlocks_OnAccel(const IMU_Data_t *imu)
         g_imu_queue_max = g_imu_count;
 }
 
-void TelemBlocks_OnMag(const IMU_Data_t *imu)
+void TelemBlocks_OnMag(const IMU_Data_t *imu, uint32_t t01)
 {
     if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_MAG)) == 0U))
         return;
-    g_mag.t01 = tb_time01_from_cyc(imu->t_cyc);
+    g_mag.t01 = (uint16_t)t01;
     g_mag.mag[0] = tb_i16(imu->mx, TB_MAG_SCALE);
     g_mag.mag[1] = tb_i16(imu->my, TB_MAG_SCALE);
     g_mag.mag[2] = tb_i16(imu->mz, TB_MAG_SCALE);
@@ -304,22 +308,22 @@ void TelemBlocks_OnMag(const IMU_Data_t *imu)
     tb_mark(TB_GRP_MAG);
 }
 
-void TelemBlocks_OnBaro(const Baro_Data_t *baro)
+void TelemBlocks_OnBaro(const Baro_Data_t *baro, uint32_t t01)
 {
     if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_BARO)) == 0U))
         return;
-    g_baro.t01 = tb_now01();
+    g_baro.t01 = (uint16_t)t01;
     g_baro.pressure_pa = baro->pressure;
     g_baro.temp = tb_i16(baro->temperature, TB_TEMP_SCALE);
     tb_mark(TB_GRP_BARO);
 }
 
-void TelemBlocks_OnGps(const GPS_Data_t *g)
+void TelemBlocks_OnGps(const GPS_Data_t *g, uint32_t t01_now)
 {
     if ((g_profile != TB_PROFILE_BLOCKS) || (g->update_count == g_last_gps_count))
         return;
     g_last_gps_count = g->update_count;
-    const uint16_t t01 = tb_now01();
+    const uint16_t t01 = (uint16_t)t01_now;
     const uint8_t ucnt = (uint8_t)(g->update_count & 0xFFU);
 
     if (tb_take(tb_find(TB_GRP_GPS_POS)) != 0U)
@@ -351,14 +355,39 @@ void TelemBlocks_OnGps(const GPS_Data_t *g)
     }
 }
 
-void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq)
+void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01)
 {
     if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_TOF)) == 0U))
         return;
-    g_tof.t01 = tb_now01();
+    g_tof.t01 = (uint16_t)t01;
     g_tof.distance_mm = distance_mm;
     g_tof.sample_seq = sample_seq;
     tb_mark(TB_GRP_TOF);
+}
+
+void TelemBlocks_OnInsUpd(uint32_t t01, const InsUpd_t *u, uint8_t n, const uint16_t *reject_run)
+{
+    if ((g_profile != TB_PROFILE_BLOCKS) || (tb_find(TB_GRP_EKF_INNOV) == NULL))
+        return;
+    for (uint8_t i = 0U; i < n; i++)
+    {
+        if (g_innov_count >= TB_INNOV_QUEUE)
+        {
+            g_innov_head = (uint8_t)((g_innov_head + 1U) % TB_INNOV_QUEUE);
+            g_innov_count--;
+            tb_inc(&g_innov_lost);
+        }
+        TbEkfInnov_t *r = &g_innov_q[(g_innov_head + g_innov_count) % TB_INNOV_QUEUE];
+        const uint16_t rr = reject_run[u[i].kind];
+        r->t01 = (uint16_t)t01;
+        r->code = (uint8_t)((u[i].kind & 0x0FU) | ((u[i].axis & 0x03U) << 4) |
+                            (u[i].accepted ? 0x40U : 0U) | (u[i].reset ? 0x80U : 0U));
+        r->y = u[i].y;
+        r->sqrt_s = u[i].sqrtS;
+        r->ratio_x100 = tb_u16f(u[i].test_ratio, 100.0f);
+        r->reject_run = (rr > 255U) ? 255U : (uint8_t)rr;
+        g_innov_count++;
+    }
 }
 
 /* ============================================================
@@ -399,8 +428,112 @@ static const void *tb_sensor_src(uint8_t id)
     }
 }
 
+static uint8_t tb_put_ekf(TbPacker_t *p, const TbEntry_t *e)
+{
+    const InsAppStatus_t *st = InsApp_Status();
+    const InsHz_t *h = InsApp_Horizon();
+    const InsEkf_t *k = &h->ekf;
+    const uint16_t t = (uint16_t)h->t_ekf;
+    const uint32_t cyc_us = SystemCoreClock / 1000000U;
+    union {
+        TbEkfSt1_t s1; TbEkfSt2_t s2; TbEkfSt3_t s3; TbEkfSt4_t s4;
+        TbEkfSig1_t g1; TbEkfSig2_t g2; TbEkfOut_t o; TbEkfCfg_t c;
+    } b;
+    memset(&b, 0, sizeof(b));
+
+    if (e->def->id == TB_GRP_EKF_CFG)
+    {
+        b.c.t01 = tb_now01();
+        b.c.state = st->state;
+        b.c.flags = st->flags;
+        b.c.use_mask = st->use_mask;
+        b.c.run_id = st->run_id;
+        b.c.t_align0 = (uint16_t)st->t_align0;
+        b.c.t_align1 = (uint16_t)st->t_align1;
+        b.c.align_n = tb_u16(st->align_n);
+        b.c.cfg_crc = InsApp_CfgCrc();
+        b.c.imu_ovf = tb_u16(h->imu_overflow);
+        b.c.q_ovf = tb_u16(h->q_overflow);
+        b.c.innov_lost = g_innov_lost;
+        b.c.n_nan = (st->n_nan > 255U) ? 255U : (uint8_t)st->n_nan;
+        return tb_put(p, e, &b);
+    }
+    if (st->state != INS_ST_RUN || InsApp_Busy())
+        return 1U;
+
+    float sig[INS_N];
+    switch (e->def->id)
+    {
+    case TB_GRP_EKF_ST1:
+        b.s1.t01 = t;
+        memcpy(b.s1.p, k->x.p, sizeof(b.s1.p));
+        memcpy(b.s1.v, k->x.v, sizeof(b.s1.v));
+        b.s1.flags = (uint8_t)((h->stat.stationary ? 0x01U : 0U) | (k->has_gnd ? 0x02U : 0U) |
+                               (h->has_origin ? 0x04U : 0U) | (h->has_p0 ? 0x08U : 0U));
+        break;
+    case TB_GRP_EKF_ST2:
+        b.s2.t01 = t;
+        memcpy(b.s2.q, k->x.q, sizeof(b.s2.q));
+        b.s2.b_baro = k->x.bbaro;
+        b.s2.n_reset = tb_u16(k->n_reset);
+        break;
+    case TB_GRP_EKF_ST3:
+        b.s3.t01 = t;
+        memcpy(b.s3.bg, k->x.bg, sizeof(b.s3.bg));
+        memcpy(b.s3.ba, k->x.ba, sizeof(b.s3.ba));
+        break;
+    case TB_GRP_EKF_ST4:
+        b.s4.t01 = t;
+        memcpy(b.s4.bgps, k->x.bgps, sizeof(b.s4.bgps));
+        b.s4.p_d_gnd = k->p_d_gnd;
+        b.s4.cpu_us = tb_u16(st->cpu_last_cyc / cyc_us);
+        b.s4.cpu_max_us = tb_u16(st->cpu_max_cyc / cyc_us);
+        break;
+    case TB_GRP_EKF_SIG1:
+        InsEkf_Sigma(k, sig);
+        b.g1.t01 = t;
+        for (int i = 0; i < 6; i++)
+            b.g1.sig[i] = tb_u16f(sig[i], 1000.0f);
+        for (int i = 6; i < 9; i++)
+            b.g1.sig[i] = tb_u16f(sig[i], 1e4f);
+        break;
+    case TB_GRP_EKF_SIG2:
+        InsEkf_Sigma(k, sig);
+        b.g2.t01 = t;
+        for (int i = 0; i < 3; i++)
+        {
+            b.g2.sig[i] = tb_u16f(sig[INS_IBG + i], 1e6f);
+            b.g2.sig[3 + i] = tb_u16f(sig[INS_IBA + i], 1e4f);
+            b.g2.sig[6 + i] = tb_u16f(sig[INS_IBGPS + i], 1000.0f);
+        }
+        b.g2.sig[9] = tb_u16f(sig[INS_IBBARO], 1000.0f);
+        break;
+    case TB_GRP_EKF_OUT:
+    {
+        InsNom_t o;
+        uint32_t to;
+        float r, pt, y;
+        InsHz_Output(h, &o, &to);
+        ins_q_to_euler(o.q, &r, &pt, &y);
+        b.o.t01 = (uint16_t)to;
+        memcpy(b.o.p, o.p, sizeof(b.o.p));
+        for (int i = 0; i < 3; i++)
+            b.o.v[i] = tb_i16(o.v[i], 1000.0f);
+        b.o.euler[0] = tb_i16(r, 1e4f);
+        b.o.euler[1] = tb_i16(pt, 1e4f);
+        b.o.euler[2] = tb_i16(y, 1e4f);
+        break;
+    }
+    default:
+        return 1U;
+    }
+    return tb_put(p, e, &b);
+}
+
 static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, TbLegacyBuilder_t legacy)
 {
+    if ((e->def->id >= TB_GRP_EKF_ST1) && (e->def->id <= TB_GRP_EKF_CFG))
+        return tb_put_ekf(p, e);
     if (e->def->id == TB_GRP_STAT)
     {
         TbStat_t s;
@@ -452,6 +585,16 @@ void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,
                     break;
                 g_imu_head = (uint8_t)((g_imu_head + 1U) % TB_IMU_QUEUE);
                 g_imu_count--;
+            }
+        }
+        else if (e->def->id == TB_GRP_EKF_INNOV)
+        {
+            while (g_innov_count > 0U)
+            {
+                if (tb_put(&p, e, &g_innov_q[g_innov_head]) == 0U)
+                    break;
+                g_innov_head = (uint8_t)((g_innov_head + 1U) % TB_INNOV_QUEUE);
+                g_innov_count--;
             }
         }
         else if (e->def->kind == TB_KIND_SENSOR)

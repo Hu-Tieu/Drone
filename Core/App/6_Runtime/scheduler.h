@@ -41,6 +41,7 @@ typedef uint32_t system_flag_t;
 #define FLAG_RECEIVER_IBUS      (1U << 12)
 
 #define FLAG_SENSOR_RESET       (1U << 14)
+#define FLAG_INS                (1U << 15)
 typedef struct
 {
     system_flag_t system;

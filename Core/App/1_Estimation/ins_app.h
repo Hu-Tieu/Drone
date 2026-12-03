@@ -1,0 +1,71 @@
+#ifndef APP_1_ESTIMATION_INS_APP_H_
+#define APP_1_ESTIMATION_INS_APP_H_
+
+#include <stdint.h>
+#include "ins_horizon.h"
+#include "IMU/imu.h"
+#include "GPS/gps.h"
+
+/* ============================================================
+ *                INS EKF19 SHADOW (FIRMWARE GLUE)
+ * ============================================================ */
+#define INS_APP_ALIGN_N          2000U
+#define INS_APP_DEFAULT_ENABLE   1U
+#define INS_APP_DEFAULT_QUANT    1U
+
+#define INS_APP_GYRO_SCALE       2000.0
+#define INS_APP_ACC_SCALE        400.0
+#define INS_APP_MAG_SCALE        100.0
+
+#define INS_ST_OFF               0U
+#define INS_ST_ALIGN             1U
+#define INS_ST_RUN               2U
+
+#define INS_FLAG_QUANT           0x01U
+#define INS_FLAG_ENABLE          0x02U
+#define INS_FLAG_HAS_MAG         0x04U
+#define INS_FLAG_MOTORS_OFF      0x08U
+#define INS_FLAG_NAN             0x10U
+
+#define INS_USE_BGPS             0x0100U
+#define INS_USE_BBARO            0x0200U
+#define INS_USE_ALL_MEAS         0x00FEU
+
+#define INS_EG_FLAG_QUANT        0x0001U
+#define INS_EG_FLAG_ENABLE       0x0002U
+
+typedef struct {
+    uint8_t state;
+    uint8_t flags;
+    uint8_t run_id;
+    uint16_t use_mask;
+    uint32_t t_align0;
+    uint32_t t_align1;
+    uint32_t t_last_imu;
+    uint32_t align_n;
+    uint32_t n_nan;
+    uint32_t cpu_last_cyc;
+    uint32_t cpu_max_cyc;
+    uint32_t last_gps_count;
+    uint32_t align_cyc;
+    uint32_t n_service;
+} InsAppStatus_t;
+
+void InsApp_Init(void);
+uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags);
+
+void InsApp_OnGyro(const IMU_Data_t *imu);
+void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, float gyro_mean[3]);
+void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01);
+void InsApp_OnBaro(float pressure_pa, uint32_t t01);
+void InsApp_OnGps(const GPS_Data_t *gps, uint32_t t01);
+void InsApp_OnTof(int16_t distance_mm, uint8_t valid, uint32_t t01);
+uint8_t InsApp_Service(void);
+uint8_t InsApp_Busy(void);
+
+const InsAppStatus_t *InsApp_Status(void);
+const InsHz_t *InsApp_Horizon(void);
+const InsCfg_t *InsApp_Cfg(void);
+uint16_t InsApp_CfgCrc(void);
+
+#endif

@@ -214,6 +214,10 @@ typedef struct __attribute__((packed))
 #define ARM_PERMIT_ACK_CODE      23U
 #define ARM_PERMIT_REJECT_ACK_CODE 24U
 
+#define RX_INS_CFG_MAGIC         0x4547U
+#define INS_CFG_ACK_CODE         25U
+#define INS_CFG_REJECT_ACK_CODE  26U
+
 #define RX_GPS_CONFIG_MAGIC      0x4743U
 #define GPS_CFG_FLAG_RECEIVER    0x0001U
 #define GPS_CONFIG_ACK_CODE      14U
