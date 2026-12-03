@@ -1176,33 +1176,6 @@ static void build_nav(Packet6_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->gps_cfg_count = GPS_GetConfigCount();
 }
 
-static void build_att_ekf(Packet9_t *p, const ControlSystem_t *sys, uint16_t seq)
-{
-    p->id = TELEM_ID_ATT_EKF;
-    p->sequence = seq;
-    if (sys == NULL)
-        return;
-
-    const AttEkf_t *e = &sys->att_ekf;
-    p->ekf_euler_x = f32_to_i16(wrap_pi(e->euler[0] + sys->state.euler_offset.x), TELEM_SCALE);
-    p->ekf_euler_y = f32_to_i16(wrap_pi(e->euler[1] + sys->state.euler_offset.y), TELEM_SCALE);
-    p->ekf_euler_z = f32_to_i16(e->euler[2], TELEM_SCALE);
-    p->ekf_bias_x = f32_to_i16(e->bg[0], TELEM_EKF_BIAS_SCALE);
-    p->ekf_bias_y = f32_to_i16(e->bg[1], TELEM_EKF_BIAS_SCALE);
-    p->ekf_bias_z = f32_to_i16(e->bg[2], TELEM_EKF_BIAS_SCALE);
-    p->ekf_sig_x = f32_to_u16_sat(sqrtf(e->P[0]) * TELEM_EKF_SIGMA_SCALE);
-    p->ekf_sig_y = f32_to_u16_sat(sqrtf(e->P[7]) * TELEM_EKF_SIGMA_SCALE);
-    p->ekf_sig_z = f32_to_u16_sat(sqrtf(e->P[14]) * TELEM_EKF_SIGMA_SCALE);
-    p->ekf_nis_acc = f32_to_u16_sat(e->nis_acc * TELEM_EKF_NIS_SCALE);
-    p->ekf_nis_mag = f32_to_u16_sat(e->nis_mag * TELEM_EKF_NIS_SCALE);
-    p->ekf_flags = e->flags;
-    p->ekf_acc_weight = (uint8_t)clampf(e->acc_weight * TELEM_EKF_WEIGHT_SCALE, 0.0f, 255.0f);
-    p->ekf_sig_bias_xy = f32_to_u16_sat(sqrtf(0.5f * (e->P[21] + e->P[28])) * TELEM_EKF_SIGMA_SCALE * 10.0f);
-    p->ekf_acc_gated = (uint8_t)(e->acc_gated & 0xFFU);
-    p->ekf_mag_gated = (uint8_t)(e->mag_gated & 0xFFU);
-    p->ekf_reinit_count = e->reinit_count;
-}
-
 static void build_fault(Packet10_t *p, uint16_t seq)
 {
     static uint8_t cursor = 0U;
@@ -1257,7 +1230,6 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
         else
             build_config(&frame->slot.config, sys, seq);
         break;
-    case 5U:  build_att_ekf(&frame->slot.att_ekf, sys, seq);     break;
     default:  build_nav(&frame->slot.nav, sys, seq);             break;
     }
 }
@@ -1361,7 +1333,6 @@ static uint8_t buildLegacyPacket(uint8_t packet_id, uint8_t out[32], uint16_t se
     case TELEM_ID_NAV:       build_nav((Packet6_t *)out, sys, seq);       return 1U;
     case TELEM_ID_GPS_DEBUG: build_gps_debug((Packet7_t *)out, sys, seq); return 1U;
     case TELEM_ID_GPS_COV:   build_gps_cov((Packet8_t *)out, sys, seq);   return 1U;
-    case TELEM_ID_ATT_EKF:   build_att_ekf((Packet9_t *)out, sys, seq);   return 1U;
     case TELEM_ID_FAULT:     build_fault((Packet10_t *)out, seq);         return 1U;
     case TELEM_ID_DBG_A:
     case TELEM_ID_DBG_B:

@@ -170,7 +170,8 @@ void InsApp_Init(void)
         InsCfg_Default(&g_cfg);
         g_st.use_mask = default_use_mask();
         g_st.flags = (uint8_t)((INS_APP_DEFAULT_QUANT ? INS_FLAG_QUANT : 0U) |
-                               (INS_APP_DEFAULT_ENABLE ? INS_FLAG_ENABLE : 0U));
+                               (INS_APP_DEFAULT_ENABLE ? INS_FLAG_ENABLE : 0U) |
+                               (INS_APP_DEFAULT_CTRL ? 0U : INS_FLAG_CF_ONLY));
         g_st.last_gps_count = 0xFFFFFFFFU;
         apply_use_mask();
         configured = 1U;
@@ -318,6 +319,14 @@ uint8_t InsApp_Service(void)
 uint8_t InsApp_Busy(void)
 {
     return (uint8_t)(running() && g_hz.busy);
+}
+
+void InsApp_SetCtrlActive(uint8_t on)
+{
+    if (on)
+        g_st.flags |= INS_FLAG_CTRL;
+    else
+        g_st.flags &= (uint8_t)~INS_FLAG_CTRL;
 }
 
 void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)

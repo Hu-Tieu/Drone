@@ -212,8 +212,8 @@ void Attitude_Update(DroneState_t *state, AttitudeEstimator_t *estimator,uint8_t
         float my = state->mag.y;
         float mz = state->mag.z;
 
-        float phi  = state->euler.x;
-        float theta = state->euler.y;
+        float phi  = wrap_pi(estimator->phi.angle + state->euler_offset.x);
+        float theta = wrap_pi(estimator->theta.angle + state->euler_offset.y);
 
         const float sphi = sinf(phi);
         const float cphi = cosf(phi);

@@ -215,7 +215,6 @@ void Calibration_Process(ControlSystem_t *sys)
             sys->state.euler.y = 0.0f;
 #endif
 
-            AttEkf_Reset(&sys->att_ekf);
             sys->reset_calib.angle_active = 0U;
             sys->reset_calib.angle_count = 0U;
             sys->reset_calib.angle_sum_x = 0.0f;
@@ -248,7 +247,6 @@ void Calibration_Process(ControlSystem_t *sys)
             sys->estimator.phi.bias = 0.0f;
             sys->estimator.theta.bias = 0.0f;
             sys->estimator.psi.bias = 0.0f;
-            AttEkf_ResetBias(&sys->att_ekf);
 
             sys->reset_calib.rate_active = 0U;
             sys->reset_calib.rate_count = 0U;

@@ -13,6 +13,7 @@
 #define INS_APP_START_MARGIN     200U
 #define INS_APP_DEFAULT_ENABLE   1U
 #define INS_APP_DEFAULT_QUANT    1U
+#define INS_APP_DEFAULT_CTRL     1U
 
 #define INS_APP_GYRO_SCALE       2000.0
 #define INS_APP_ACC_SCALE        400.0
@@ -83,6 +84,7 @@ void InsApp_OnGps(const GPS_Data_t *gps, uint32_t t01);
 void InsApp_OnTof(int16_t distance_mm, uint8_t valid, uint32_t t01);
 uint8_t InsApp_Service(void);
 uint8_t InsApp_Busy(void);
+void InsApp_SetCtrlActive(uint8_t on);
 
 const InsAppStatus_t *InsApp_Status(void);
 const InsHz_t *InsApp_Horizon(void);
