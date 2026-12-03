@@ -140,7 +140,9 @@ Chạy trong vòng chính (`app_main`), không phụ thuộc scheduler:
 - IMU không có mẫu ≥ 100 ms → khởi tạo lại BMX160 + BMP388 mỗi 1 s (IMU_INIT detail 0x20003).
 - Baro đứng > 1 s → chỉ BMP388, giãn 1 → 2 → 4 → 8 → 16 → 32 s (detail 0x20002); mỗi lần chặn bus ~30 ms → 1 IMU_STALL + 1 IMU_GAP.
 - Kiểm 2026-12-03 (log `Visualize/DEBUG/logs/20261203_sensor_powerloss_swd.txt`): rút/cắm board 9DOF khi MCU chạy → IMU tự chạy lại ~1 s sau khi cắm.
-  **BMP388 không hồi phục** (NACK): nghi chân CSB xuống thấp lúc cắm nóng → khóa chế độ SPI tới lần cấp nguồn sau. Chỉ ngắt nguồn hẳn mới cứu → kéo CSB lên VDDIO chắc chắn.
+  **BMP388 không hồi phục** (NACK) tới khi ngắt nguồn hẳn cả MCU. Schematic SEN0252 (`00_Theory/IMU/Schematic.pdf`): CSB kéo lên 3V3 qua 10 kΩ nên không khóa SPI được;
+  nghi **cấp nguồn ngược**: R5/R6 10 kΩ kéo SDA_A/SCL_A lên VCC → MCU giữ I2C cao khi VCC board mất / cắm nóng → dòng qua LDO nuôi 3V3 lưng chừng → BMP388 không POR sạch.
+  Chưa đo. Khắc phục chắc: cấp VCC board qua load switch do GPIO điều khiển để firmware ngắt nguồn cảm biến khi restart.
 
 ## 6. Tầng 3c: RC failsafe (`rc_failsafe.c/h`)
 
