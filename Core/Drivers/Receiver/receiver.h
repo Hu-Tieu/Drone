@@ -10,10 +10,12 @@ typedef enum SystemMode_t SystemMode_t;
 #define IBUS_FRAME_SIZE   32
 #define RX_BUFFER_SIZE    128
 #define IBUS_CHANNELS     14
+#define IBUS_VALUE_MASK   0x0FFFU
 
 typedef struct
 {
-    float channel[IBUS_CHANNELS];
+    float    channel[IBUS_CHANNELS];
+    uint16_t raw_us[IBUS_CHANNELS];
 } IBUS_ChannelData;
 
 #include "main.h"

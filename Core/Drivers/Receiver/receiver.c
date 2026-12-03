@@ -128,10 +128,10 @@ bool Receiver_ProcessIBUS(Receiver_HandleTypeDef *hrx,
 
         for (uint8_t i = 0; i < IBUS_CHANNELS; i++)
         {
-            uint16_t value =
-                frame[2 + i*2] |
-                (frame[3 + i*2] << 8);
+            uint16_t value = (uint16_t)((frame[2 + i*2] |
+                                         (frame[3 + i*2] << 8)) & IBUS_VALUE_MASK);
 
+            ch->raw_us[i] = value;
             float norm = ((float)value - 1000.0f) * 0.001f;
 
             if (norm < 0.0f) norm = 0.0f;
