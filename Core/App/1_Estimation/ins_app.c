@@ -47,6 +47,11 @@ static uint8_t running(void)
     return (uint8_t)(g_st.state == INS_ST_RUN);
 }
 
+static uint8_t started(uint32_t t01)
+{
+    return (uint8_t)(running() && (int32_t)(t01 - g_st.t_align1) > (int32_t)INS_APP_START_MARGIN);
+}
+
 static uint16_t crc_bytes(uint16_t crc, const void *p, uint32_t n)
 {
     const uint8_t *b = (const uint8_t *)p;
@@ -213,6 +218,7 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
             InsHz_Init(&g_hz, &g_cfg, &x0, p0);
             g_hz.on_upd = on_upd;
             g_hz.deferred = 1U;
+            InsHz_SetStatG(&g_hz, InsAlign_FNorm(&g_align));
             g_st.state = INS_ST_RUN;
             g_st.align_cyc = Timebase_Cycles() - c0;
         }
@@ -276,7 +282,7 @@ void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)
 
 void InsApp_OnBaro(float pressure_pa, uint32_t t01)
 {
-    if (!use_kind(INS_BARO) || !running())
+    if (!use_kind(INS_BARO) || !started(t01))
         return;
     InsHz_PushBaro(&g_hz, t01, pressure_pa);
 }
@@ -286,7 +292,7 @@ void InsApp_OnGps(const GPS_Data_t *g, uint32_t t01)
     if (g->update_count == g_st.last_gps_count)
         return;
     g_st.last_gps_count = g->update_count;
-    if (!running() || !(use_kind(INS_GV) || use_kind(INS_GP)))
+    if (!started(t01) || !(use_kind(INS_GV) || use_kind(INS_GP)))
         return;
     if ((g->fix_type < 3U) || (g->fix_ok == 0U))
         return;
@@ -299,7 +305,7 @@ void InsApp_OnGps(const GPS_Data_t *g, uint32_t t01)
 
 void InsApp_OnTof(int16_t distance_mm, uint8_t valid, uint32_t t01)
 {
-    if (!valid || !use_kind(INS_TOF) || !running())
+    if (!valid || !use_kind(INS_TOF) || !started(t01))
         return;
     InsHz_PushTof(&g_hz, t01, (float)((double)distance_mm * 1e-3));
 }

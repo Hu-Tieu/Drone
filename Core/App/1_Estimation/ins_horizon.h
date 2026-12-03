@@ -73,6 +73,7 @@ typedef struct {
 
     InsStat_t stat;
     uint8_t use_stat;
+    float stat_g;
 
     uint8_t deferred;
     uint8_t busy;
@@ -100,11 +101,13 @@ typedef struct {
 void InsAlign_Reset(InsAlign_t *a);
 void InsAlign_PushImu(InsAlign_t *a, const float w[3], const float f[3]);
 void InsAlign_PushMag(InsAlign_t *a, const float m[3]);
+float InsAlign_FNorm(const InsAlign_t *a);
 uint8_t InsAlign_Finish(const InsAlign_t *a, const InsCfg_t *cfg, uint8_t use_mag, InsNom_t *x0, float p0_diag[INS_N]);
 
 void InsHz_Init(InsHz_t *h, const InsCfg_t *cfg, const InsNom_t *x0, const float p0_diag[INS_N]);
 void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], uint8_t motors_off);
 uint8_t InsHz_Service(InsHz_t *h);
+void InsHz_SetStatG(InsHz_t *h, float g);
 void InsHz_PushMeas(InsHz_t *h, uint8_t kind, uint32_t t_meas, const float *z, uint8_t nz);
 void InsHz_SetOrigin(InsHz_t *h, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm);
 void InsHz_PushGps(InsHz_t *h, uint32_t t_rx, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm, const float vel[3]);

@@ -15,6 +15,12 @@ void InsHz_Init(InsHz_t *h, const InsCfg_t *cfg, const InsNom_t *x0, const float
     h->gps_delay = (uint32_t)lroundf(cfg->gps_delay_s / INS_TICK_S);
     h->lag = h->gps_delay + INS_LAG_MARGIN_TICKS;
     h->use_stat = (uint8_t)(cfg->use_zupt || cfg->use_zaru);
+    h->stat_g = cfg->g;
+}
+
+void InsHz_SetStatG(InsHz_t *h, float g)
+{
+    h->stat_g = g;
 }
 
 /* ============================================================
@@ -40,6 +46,15 @@ void InsAlign_PushMag(InsAlign_t *a, const float m[3])
     for (int i = 0; i < 3; i++)
         a->sm[i] += (double)m[i];
     a->n_mag++;
+}
+
+float InsAlign_FNorm(const InsAlign_t *a)
+{
+    if (a->n == 0U)
+        return 0.0f;
+    const double n = (double)a->n;
+    const double f0 = a->sf[0] / n, f1 = a->sf[1] / n, f2 = a->sf[2] / n;
+    return (float)sqrt(f0 * f0 + f1 * f1 + f2 * f2);
 }
 
 uint8_t InsAlign_Finish(const InsAlign_t *a, const InsCfg_t *cfg, uint8_t use_mag, InsNom_t *x0, float p0_diag[INS_N])
@@ -140,7 +155,7 @@ static void stat_push(InsHz_t *h, uint32_t t, const float w[3], const float f[3]
         const double fm = s->sf[i] / n;
         ff += fm * fm;
     }
-    if (!(fabs(sqrt(ff) - (double)cfg->g) < (double)INS_STAT_ACC_DEV))
+    if (!(fabs(sqrt(ff) - (double)h->stat_g) < (double)INS_STAT_ACC_DEV))
         ok = 0U;
     double sw[3] = { s->sw[0], s->sw[1], s->sw[2] };
     stat_reset_block(s);

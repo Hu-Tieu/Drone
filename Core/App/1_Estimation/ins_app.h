@@ -10,6 +10,7 @@
  *                INS EKF19 SHADOW (FIRMWARE GLUE)
  * ============================================================ */
 #define INS_APP_ALIGN_N          2000U
+#define INS_APP_START_MARGIN     200U
 #define INS_APP_DEFAULT_ENABLE   1U
 #define INS_APP_DEFAULT_QUANT    1U
 
