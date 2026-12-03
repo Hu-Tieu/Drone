@@ -40,7 +40,7 @@ static void ubx_handle_frame(const GPS_UbxFrame_t *f);
  *                             RX
  * ============================================================ */
 
-static HAL_StatusTypeDef gps_start_rx(void)
+static DrvStatus_t gps_start_rx(void)
 {
     HAL_StatusTypeDef st;
 
@@ -52,33 +52,37 @@ static HAL_StatusTypeDef gps_start_rx(void)
     st = HAL_UARTEx_ReceiveToIdle_DMA(gps_huart, gps_rx_buf, GPS_RX_BUFFER_SIZE);
     if (st != HAL_OK)
         (void)Fault_Hal(FAULT_UART_GPS, st, HAL_UART_GetError(gps_huart));
-    return st;
+    return Fault_FromHal(st);
 }
 
-static HAL_StatusTypeDef gps_configure(void);
+static DrvStatus_t gps_configure(void);
 
-HAL_StatusTypeDef GPS_Init(UART_HandleTypeDef *huart)
+DrvStatus_t GPS_Init(UART_HandleTypeDef *huart)
 {
     if (huart == NULL)
-        return HAL_ERROR;
+        return DRV_ERR_PARAM;
 
     gps_huart = huart;
     memset(&stats, 0, sizeof(stats));
     ubx_state = UBX_ST_SYNC1;
 
-    return gps_configure();
+    const DrvStatus_t st = gps_configure();
+    if (st != DRV_OK)
+        Fault_Report(FAULT_GPS_LINK, st, FAULT_DET_GPS_INIT | (uint32_t)stats.init_result);
+    return st;
 }
 
-HAL_StatusTypeDef GPS_SetBaud(uint32_t baud)
+DrvStatus_t GPS_SetBaud(uint32_t baud)
 {
     if (gps_huart == NULL)
-        return HAL_ERROR;
+        return DRV_ERR_NOT_INIT;
 
     (void)HAL_UART_Abort(gps_huart);
 
     gps_huart->Init.BaudRate = baud;
-    if (HAL_UART_Init(gps_huart) != HAL_OK)
-        return HAL_ERROR;
+    const HAL_StatusTypeDef init_st = HAL_UART_Init(gps_huart);
+    if (init_st != HAL_OK)
+        return Fault_Hal(FAULT_UART_GPS, init_st, baud);
 
     stats.baud = baud;
     ubx_state = UBX_ST_SYNC1;
@@ -171,17 +175,19 @@ uint16_t GPS_Read(uint8_t *dst, uint16_t max)
  *                             TX
  * ============================================================ */
 
-HAL_StatusTypeDef GPS_Send(const uint8_t *data, uint16_t len)
+DrvStatus_t GPS_Send(const uint8_t *data, uint16_t len)
 {
-    if ((gps_huart == NULL) || (data == NULL) || (len == 0U))
-        return HAL_ERROR;
+    if (gps_huart == NULL)
+        return DRV_ERR_NOT_INIT;
+    if ((data == NULL) || (len == 0U))
+        return DRV_ERR_PARAM;
 
     HAL_StatusTypeDef st = HAL_UART_Transmit(gps_huart, data, len, GPS_TX_TIMEOUT_MS);
     if (st == HAL_OK)
         stats.tx_frames++;
     else
         (void)Fault_Hal(FAULT_UART_GPS, st, HAL_UART_GetError(gps_huart));
-    return st;
+    return Fault_FromHal(st);
 }
 
 const GPS_Stats_t *GPS_GetStats(void)
@@ -289,14 +295,14 @@ static uint8_t ubx_parse_byte(uint8_t b)
  *                           UBX TX
  * ============================================================ */
 
-static HAL_StatusTypeDef ubx_send(uint8_t cls, uint8_t id, const uint8_t *payload, uint16_t len)
+static DrvStatus_t ubx_send(uint8_t cls, uint8_t id, const uint8_t *payload, uint16_t len)
 {
     uint8_t frame[UBX_MAX_PAYLOAD + 8U];
     uint8_t ck_a = 0U;
     uint8_t ck_b = 0U;
 
     if (len > UBX_MAX_PAYLOAD)
-        return HAL_ERROR;
+        return DRV_ERR_PARAM;
 
     frame[0] = UBX_SYNC1;
     frame[1] = UBX_SYNC2;
@@ -479,7 +485,7 @@ static GPS_AckResult_t ubx_valset_send_wait(const ValsetMsg_t *m)
         ack_wait_id = UBX_ID_CFG_VALSET;
         ack_result = GPS_ACK_NONE;
 
-        if (ubx_send(UBX_CLASS_CFG, UBX_ID_CFG_VALSET, m->buf, m->len) != HAL_OK)
+        if (ubx_send(UBX_CLASS_CFG, UBX_ID_CFG_VALSET, m->buf, m->len) != DRV_OK)
             continue;
 
         GPS_AckResult_t r = ubx_wait_ack(200U);
@@ -593,7 +599,7 @@ static void valset_signal(ValsetMsg_t *m)
         valset_add(m, sig[i].key, ((rx_cfg.gnss_mask & sig[i].bit) != 0U) ? 1U : 0U, 1U);
 }
 
-static HAL_StatusTypeDef gps_configure(void)
+static DrvStatus_t gps_configure(void)
 {
     static const uint32_t bauds[] = { GPS_TARGET_BAUD, GPS_DEFAULT_BAUD, GPS_LEGACY_BAUD };
     GPS_AckResult_t r = GPS_ACK_NONE;
@@ -601,7 +607,7 @@ static HAL_StatusTypeDef gps_configure(void)
     stats.found_baud = 0U;
     for (uint8_t i = 0U; i < (uint8_t)(sizeof(bauds) / sizeof(bauds[0])); i++)
     {
-        if (GPS_SetBaud(bauds[i]) != HAL_OK)
+        if (GPS_SetBaud(bauds[i]) != DRV_OK)
             continue;
         r = gps_send_main_config();
         if (r == GPS_ACK_OK)
@@ -619,18 +625,18 @@ static HAL_StatusTypeDef gps_configure(void)
     if (r == GPS_ACK_NAK)
     {
         stats.init_result = GPS_INIT_NAK;
-        return HAL_ERROR;
+        return DRV_ERR_NACK;
     }
     if (r == GPS_ACK_NONE)
     {
         stats.init_result = GPS_INIT_NO_RESPONSE;
-        return HAL_ERROR;
+        return DRV_ERR_TIMEOUT;
     }
 
     if (ubx_pump(1000U, 1U) == 0U)
     {
         stats.init_result = GPS_INIT_NO_PVT;
-        return HAL_ERROR;
+        return DRV_ERR_STALE;
     }
 
     {
@@ -651,7 +657,7 @@ static HAL_StatusTypeDef gps_configure(void)
     }
 
     stats.init_result = GPS_INIT_OK;
-    return HAL_OK;
+    return DRV_OK;
 }
 
 /* ============================================================
@@ -671,7 +677,7 @@ static uint32_t cfg_sent_tick = 0U;
 static GPS_CfgStatus_t cfg_status = GPS_CFG_IDLE;
 static uint8_t  cfg_count = 0U;
 
-static HAL_StatusTypeDef cfg_send_main(void)
+static DrvStatus_t cfg_send_main(void)
 {
     ValsetMsg_t m;
 
@@ -683,7 +689,7 @@ static HAL_StatusTypeDef cfg_send_main(void)
     return ubx_send(UBX_CLASS_CFG, UBX_ID_CFG_VALSET, m.buf, m.len);
 }
 
-static HAL_StatusTypeDef cfg_send_signal(void)
+static DrvStatus_t cfg_send_signal(void)
 {
     ValsetMsg_t m;
 

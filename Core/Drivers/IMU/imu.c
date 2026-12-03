@@ -280,6 +280,11 @@ static uint8_t bmx160_read_pmu(void)
     return status;
 }
 
+static uint8_t bmx160_pmu_ok(uint8_t pmu)
+{
+    return (uint8_t)((((pmu >> 4) & 0x03U) == 0x01U) && (((pmu >> 2) & 0x03U) == 0x01U));
+}
+
 static void bmx160_soft_reset(void)
 {
     bmx160_write(BMX160_REG_COMMAND, 0xB6);
@@ -406,12 +411,28 @@ static uint32_t bmp388_configure(uint8_t soft_reset)
     return regs | 0x01000000UL;
 }
 
-void IMU_InitBmp388(void) {
+DrvStatus_t IMU_InitBmp388(void) {
+    DrvStatus_t result = DRV_OK;
+    uint8_t chip_id = 0U;
+    const HAL_StatusTypeDef id_st = imu_mem_read(BMP388_ADDRESS, BMP388_REG_CHIP_ID, &chip_id, 1U);
+    if ((id_st != HAL_OK) || (chip_id != 0x50U))
+    {
+        result = (id_st != HAL_OK) ? Fault_FromHal(id_st) : DRV_ERR_DATA;
+        Fault_Report(FAULT_IMU_INIT, result, ((uint32_t)BMP388_ADDRESS << 8) | chip_id);
+        return result;
+    }
+
     uint32_t fail = bmp388_configure(0U);
     for (uint8_t attempt = 1U; (fail != 0U) && (attempt <= BMP388_INIT_RETRIES); attempt++)
     {
         Fault_Report(FAULT_IMU_INIT, DRV_ERR_DATA, (fail & 0x00FFFFFFUL) | ((uint32_t)attempt << 24));
         fail = bmp388_configure(1U);
+    }
+    if (fail != 0U)
+    {
+        result = DRV_ERR_DATA;
+        Fault_Report(FAULT_IMU_INIT, result,
+                     (fail & 0x00FFFFFFUL) | ((uint32_t)(BMP388_INIT_RETRIES + 1U) << 24));
     }
 
     uint8_t data[30] = {0};
@@ -426,6 +447,8 @@ void IMU_InitBmp388(void) {
     {
         Fault_Report(FAULT_IMU_INIT, DRV_ERR_BUS, BMP388_ADDRESS);
         memset(data, 0, sizeof(data));
+        if (result == DRV_OK)
+            result = DRV_ERR_BUS;
     }
 
     uint16_t NVM_PAR_T1 = ((uint16_t) data[1] << 8) | data[0];
@@ -459,6 +482,7 @@ void IMU_InitBmp388(void) {
     g_bmp388.calib.par_p9 = NVM_PAR_P9 / (float) (1ULL << 48);
     g_bmp388.calib.par_p10 = NVM_PAR_P10 / (float) (1ULL << 48);
     g_bmp388.calib.par_p11 = NVM_PAR_P11 / 36893488147419103232.0f;
+    return result;
 }
 
 static void imu_apply_baro(Baro_Data_t *baro, const uint8_t *data)
@@ -525,13 +549,14 @@ static void imu_apply_baro(Baro_Data_t *baro, const uint8_t *data)
     baro->seq++;
 }
 
-void IMU_ReadBaro(Baro_Data_t *baro)
+DrvStatus_t IMU_ReadBaro(Baro_Data_t *baro)
 {
     const HAL_StatusTypeDef st = baro_start_read(baro);
     if (st == HAL_OK)
         imu_queue_stats.baro_started++;
     else if (st != HAL_BUSY)
         (void)Fault_Hal(FAULT_I2C3, st, HAL_I2C_GetError(hi2c3_IMU));
+    return Fault_FromHal(st);
 }
 
 /* ============================================================
@@ -560,7 +585,7 @@ void IMU_BaroStaleCheck(const Baro_Data_t *baro)
     Fault_Report(FAULT_BARO_STALE, DRV_ERR_STALE, s_seq);
 }
 
-void IMU_InitBmx160(void) {
+DrvStatus_t IMU_InitBmx160(void) {
     HAL_I2C_DeInit(hi2c3_IMU);
     I2C_BusRecovery();
     HAL_I2C_Init(hi2c3_IMU);
@@ -572,7 +597,7 @@ void IMU_InitBmx160(void) {
     if (id != 0xD8)
     {
         Fault_Report(FAULT_IMU_INIT, DRV_ERR_DATA, ((uint32_t)BMX160_ADDRESS << 8) | id);
-        return;
+        return DRV_ERR_DATA;
     }
     bmx160_write(BMX160_REG_COMMAND, 0x10);
     HAL_Delay(2);
@@ -626,6 +651,15 @@ void IMU_InitBmx160(void) {
     } while (((status & BMX160_STATUS_FOC_RDY) == 0U) &&
              ((HAL_GetTick() - foc_start) < BMX160_FOC_TIMEOUT_MS));
 #endif
+
+    const uint8_t pmu = bmx160_read_pmu();
+    if (bmx160_pmu_ok(pmu) == 0U)
+    {
+        Fault_Report(FAULT_IMU_INIT, DRV_ERR_DATA,
+                     FAULT_DET_IMU_PMU | ((uint32_t)BMX160_ADDRESS << 8) | pmu);
+        return DRV_ERR_DATA;
+    }
+    return DRV_OK;
 }
 
 static void imu_apply_gyro(IMU_Data_t *imu, const uint8_t *data)
@@ -778,16 +812,17 @@ static void imu_apply_magnetic(IMU_Data_t *imu_data, const uint8_t *data)
     imu_data->mz = -mz_cal;
 }
 
-void IMU_Init(void) {
+DrvStatus_t IMU_Init(void) {
     if (g_mag_cal_ready == 0U)
     {
         IMU_MagCalDefault();
         g_mag_cal_ready = 1U;
     }
     Timebase_Init();
-    IMU_InitBmx160();
-    IMU_InitBmp388();
+    const DrvStatus_t st_imu = IMU_InitBmx160();
+    const DrvStatus_t st_baro = IMU_InitBmp388();
     g_last_sample_ms = HAL_GetTick();
+    return (st_imu != DRV_OK) ? st_imu : st_baro;
 }
 
 uint32_t IMU_MsSinceLastSample(void)
@@ -802,7 +837,7 @@ void IMU_TouchSampleTimer(void)
     g_last_sample_ms = HAL_GetTick();
 }
 
-HAL_StatusTypeDef IMU_BusRecover(void)
+DrvStatus_t IMU_BusRecover(void)
 {
     uint8_t pmu = 0U;
     HAL_StatusTypeDef st;
@@ -829,18 +864,15 @@ HAL_StatusTypeDef IMU_BusRecover(void)
     st = bmx160_read(BMX160_REG_PMU_STATUS, &pmu);
     HAL_NVIC_EnableIRQ(TIM6_DAC_IRQn);
 
-    if ((st != HAL_OK) || (((pmu >> 4) & 0x03U) != 0x01U) || (((pmu >> 2) & 0x03U) != 0x01U))
-        return HAL_ERROR;
-    return HAL_OK;
+    if (st != HAL_OK)
+        return Fault_FromHal(st);
+    return (bmx160_pmu_ok(pmu) != 0U) ? DRV_OK : DRV_ERR_DATA;
 }
 
-HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
+DrvStatus_t IMU_Reinitialize(IMU_Data_t *imu_data)
 {
-    uint8_t device_id = 0U;
-    HAL_StatusTypeDef status;
-
     if (imu_data == NULL)
-        return HAL_ERROR;
+        return DRV_ERR_PARAM;
 
     (void)HAL_I2C_DeInit(hi2c3_IMU);
 
@@ -866,49 +898,14 @@ HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data)
     memset(&g_bmp388, 0, sizeof(g_bmp388));
     memset(imu_data, 0, sizeof(*imu_data));
 
-    IMU_Init();
+    const DrvStatus_t st = IMU_Init();
+    if (st != DRV_OK)
+        return st;
 
-    status = imu_i2c_check(HAL_I2C_Mem_Read(hi2c3_IMU,
-                                            BMX160_ADDRESS,
-                                            BMX160_REG_CHIP_ID,
-                                            I2C_MEMADD_SIZE_8BIT,
-                                            &device_id,
-                                            1U,
-                                            100U));
-    if (status != HAL_OK)
-    {
-        Fault_Report(FAULT_IMU_INIT, Fault_FromHal(status), BMX160_ADDRESS);
-        return status;
-    }
-    if (device_id != 0xD8U)
-    {
-        Fault_Report(FAULT_IMU_INIT, DRV_ERR_DATA, ((uint32_t)BMX160_ADDRESS << 8) | device_id);
-        return HAL_ERROR;
-    }
-
-    status = imu_i2c_check(HAL_I2C_Mem_Read(hi2c3_IMU,
-                                            BMP388_ADDRESS,
-                                            BMP388_REG_CHIP_ID,
-                                            I2C_MEMADD_SIZE_8BIT,
-                                            &device_id,
-                                            1U,
-                                            100U));
-    if (status != HAL_OK)
-    {
-        Fault_Report(FAULT_IMU_INIT, Fault_FromHal(status), BMP388_ADDRESS);
-        return status;
-    }
-    if (device_id != 0x50U)
-    {
-        Fault_Report(FAULT_IMU_INIT, DRV_ERR_DATA, ((uint32_t)BMP388_ADDRESS << 8) | device_id);
-        return HAL_ERROR;
-    }
-
-    IMU_CalibAccel(imu_data);
-    return HAL_OK;
+    return IMU_CalibAccel(imu_data);
 }
 
-void IMU_CalibAccel(IMU_Data_t *imu)
+DrvStatus_t IMU_CalibAccel(IMU_Data_t *imu)
 {
     uint8_t buf[BMX160_ACCEL_LEN];
     const int N = ACCEL_CALIB_SAMPLES;
@@ -931,15 +928,19 @@ void IMU_CalibAccel(IMU_Data_t *imu)
     imu->ax = tmp.ax;
     imu->ay = tmp.ay;
     imu->az = tmp.az;
+    return (ok_count > 0) ? DRV_OK : DRV_ERR_BUS;
 }
-void IMU_ReadMagBlocking(IMU_Data_t *imu_data)
+
+DrvStatus_t IMU_ReadMagBlocking(IMU_Data_t *imu_data)
 {
     uint8_t buf[BMX160_MAG_LEN];
 
-    if (imu_mem_read(BMX160_ADDRESS, BMX160_REG_MAG_DATA_0, buf, BMX160_MAG_LEN) != HAL_OK)
-        return;
+    const HAL_StatusTypeDef st = imu_mem_read(BMX160_ADDRESS, BMX160_REG_MAG_DATA_0, buf, BMX160_MAG_LEN);
+    if (st != HAL_OK)
+        return Fault_FromHal(st);
 
     imu_apply_magnetic(imu_data, buf);
+    return DRV_OK;
 }
 
 static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_mag)
@@ -1022,7 +1023,7 @@ static HAL_StatusTypeDef imu_start_gyro_frame(uint8_t read_accel, uint8_t read_m
     return st;
 }
 
-HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag)
+DrvStatus_t IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag)
 {
     HAL_StatusTypeDef st;
     uint32_t primask;
@@ -1041,14 +1042,14 @@ HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag)
         g_pending_mag |= read_mag;
         imu_queue_stats.deferred++;
         __set_PRIMASK(primask);
-        return HAL_BUSY;
+        return DRV_ERR_BUSY;
     }
     __set_PRIMASK(primask);
 
     st = imu_start_gyro_frame(read_accel, read_mag);
     if (st != HAL_OK)
         (void)Fault_Hal(FAULT_IMU_START, st, HAL_I2C_GetError(hi2c3_IMU));
-    return st;
+    return Fault_FromHal(st);
 }
 
 static void imu_service_pending_read(void)

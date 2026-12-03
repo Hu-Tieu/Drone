@@ -220,7 +220,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
             }
         }
 
-        NRF24_Send();
+        (void)NRF24_Send();
     }
 
     /* ============================================================
@@ -286,7 +286,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
      *                    BARO READ + LPF 50Hz
      * ============================================================ */
     if ((gyro_pipeline_count % (GYRO_UPDATE_HZ / BARO_UPDATE_HZ)) == 0U) {
-        IMU_ReadBaro(&sys->sensor.baro);
+        (void)IMU_ReadBaro(&sys->sensor.baro);
         IMU_BaroStaleCheck(&sys->sensor.baro);
         TelemBlocks_OnBaro(&sys->sensor.baro);
         Prefilter_Baro(&sys->sensor, &sys->state, &sys->baro_lpf);

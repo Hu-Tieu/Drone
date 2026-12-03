@@ -44,7 +44,7 @@ void FlightSystem_Init(ControlSystem_t *sys)
 
     LPF_FirstOrder_Init(&sys->baro_lpf, 5.0f, baro_dt);
 
-    IMU_ReadMagBlocking(&sys->sensor.imu);
+    (void)IMU_ReadMagBlocking(&sys->sensor.imu);
     sys->estimator.psi.angle = -atan2f(sys->sensor.imu.my, sys->sensor.imu.mx);
     sys->state.euler.z = sys->estimator.psi.angle;
 

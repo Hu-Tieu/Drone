@@ -50,13 +50,13 @@ void FaultWatchdog_Update(SchedulerContext_t *ctx)
     if ((now - last_recover_ms) >= IMU_RECOVER_RETRY_MS)
     {
         last_recover_ms = now;
-        const HAL_StatusTypeDef rec = IMU_BusRecover();
-        if (rec != HAL_OK)
-            Fault_Report(FAULT_IMU_STALL, Fault_FromHal(rec), age);
-        if ((rec != HAL_OK) && (motors_cut == 0U))
+        const DrvStatus_t rec = IMU_BusRecover();
+        if (rec != DRV_OK)
+            Fault_Report(FAULT_IMU_STALL, rec, age);
+        if ((rec != DRV_OK) && (motors_cut == 0U))
         {
             motors_cut = 1U;
-            Fault_Report(FAULT_IMU_STALL, Fault_FromHal(rec), FAULT_DET_IMU_STALL_CUT | age);
+            Fault_Report(FAULT_IMU_STALL, rec, FAULT_DET_IMU_STALL_CUT | age);
             imu_stall_cut_motors(sys);
         }
     }
@@ -75,7 +75,7 @@ void FaultWatchdog_Update(SchedulerContext_t *ctx)
         if ((now - last_telem_ms) >= IMU_STALL_TELEM_MS)
         {
             last_telem_ms = now;
-            NRF24_Send();
+            (void)NRF24_Send();
         }
     }
 }

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "main.h"
+#include "5_Supervisor/fault_report.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846f
@@ -242,14 +243,14 @@ typedef struct {
 #define theta_alpha  0.95f
 #define gamma_alpha  0.96f
 
-void IMU_InitBmx160(void);
-void IMU_ReadMagBlocking(IMU_Data_t *imu_data);
-void IMU_CalibAccel(IMU_Data_t *imu);
+DrvStatus_t IMU_InitBmx160(void);
+DrvStatus_t IMU_ReadMagBlocking(IMU_Data_t *imu_data);
+DrvStatus_t IMU_CalibAccel(IMU_Data_t *imu);
 uint8_t IMU_MagCalSet(const int16_t q[MAG_CAL_N_VALUES]);
 void IMU_MagCalDefault(void);
 uint16_t IMU_MagCalCrc(void);
 uint8_t IMU_MagCalFromPc(void);
-HAL_StatusTypeDef IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag);
+DrvStatus_t IMU_ReadScheduled(uint8_t read_accel, uint8_t read_mag);
 uint8_t IMU_PopSample(IMU_Data_t *dst, uint8_t *mode);
 
 typedef struct {
@@ -266,12 +267,12 @@ extern IMU_QueueStats_t imu_queue_stats;
 
 #define BARO_STALL_MS            300U
 
-void IMU_InitBmp388(void);
-void IMU_ReadBaro(Baro_Data_t *baro);
+DrvStatus_t IMU_InitBmp388(void);
+DrvStatus_t IMU_ReadBaro(Baro_Data_t *baro);
 void IMU_BaroStaleCheck(const Baro_Data_t *baro);
-void IMU_Init(void);
-HAL_StatusTypeDef IMU_Reinitialize(IMU_Data_t *imu_data);
+DrvStatus_t IMU_Init(void);
+DrvStatus_t IMU_Reinitialize(IMU_Data_t *imu_data);
 uint32_t IMU_MsSinceLastSample(void);
 void IMU_TouchSampleTimer(void);
-HAL_StatusTypeDef IMU_BusRecover(void);
+DrvStatus_t IMU_BusRecover(void);
 #endif

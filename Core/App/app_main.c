@@ -31,7 +31,7 @@ static float retained_pid_velocity[3][3];
 
 static void reset_sensor_and_control_state(void)
 {
-  HAL_StatusTypeDef imu_status;
+  DrvStatus_t imu_status;
   HAL_StatusTypeDef adc_status;
 
   PID_t *retained_rate_pids[3] = { &sys.rate_ctrl.p, &sys.rate_ctrl.q, &sys.rate_ctrl.r };
@@ -72,7 +72,7 @@ static void reset_sensor_and_control_state(void)
   imu_status = IMU_Reinitialize(&sys.sensor.imu);
   adc_status = Battery_Reinit();
 
-  if (imu_status == HAL_OK)
+  if (imu_status == DRV_OK)
   {
     FlightSystem_Init(&sys);
 
@@ -98,10 +98,10 @@ static void reset_sensor_and_control_state(void)
     }
   }
 
-  FlightMode_ForceSafety((imu_status == HAL_OK) &&
+  FlightMode_ForceSafety((imu_status == DRV_OK) &&
                             (adc_status == HAL_OK));
   NRF24_BindControlSystem(&sys);
-  NRF24_ResetLink();
+  (void)NRF24_ResetLink();
 
   __disable_irq();
   g_flag.system &= (FLAG_VL53CX_IRQ);
@@ -125,13 +125,13 @@ void App_PreInit(void)
 void App_Init(void)
 {
   PWM_Init();
-  IMU_Init();
-  IMU_CalibAccel(&sys.sensor.imu);
+  (void)IMU_Init();
+  (void)IMU_CalibAccel(&sys.sensor.imu);
   (void)TOF_Init();
   Receiver_Init(&g_receiver, &huart5);
   Battery_Init();
-  NRF24_Init();
-  GPS_Init(&huart1);
+  (void)NRF24_Init();
+  (void)GPS_Init(&huart1);
   NRF24_BindControlSystem(&sys);
   FlightSystem_Init(&sys);
   HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);

@@ -3,6 +3,7 @@
 
 #include "stm32f4xx_hal.h"
 #include <stdint.h>
+#include "5_Supervisor/fault_report.h"
 
 #define GPS_RX_BUFFER_SIZE   2048U
 #define GPS_DEFAULT_BAUD     38400U
@@ -159,9 +160,9 @@ typedef struct {
     uint32_t relink_count;
 } GPS_Stats_t;
 
-HAL_StatusTypeDef GPS_Init(UART_HandleTypeDef *huart);
+DrvStatus_t GPS_Init(UART_HandleTypeDef *huart);
 
-HAL_StatusTypeDef GPS_SetBaud(uint32_t baud);
+DrvStatus_t GPS_SetBaud(uint32_t baud);
 
 uint16_t GPS_Available(void);
 
@@ -169,7 +170,7 @@ uint16_t GPS_Read(uint8_t *dst, uint16_t max);
 
 uint8_t GPS_Process(GPS_Data_t *out);
 
-HAL_StatusTypeDef GPS_Send(const uint8_t *data, uint16_t len);
+DrvStatus_t GPS_Send(const uint8_t *data, uint16_t len);
 
 const GPS_Stats_t *GPS_GetStats(void);
 

@@ -58,6 +58,7 @@ _Static_assert(FAULT_N <= 32, "fault bits must fit uint32_t");
 #define FAULT_DET_IMU_DROP_QUEUE     2U
 
 #define FAULT_DET_IMU_STALL_CUT      0x80000000UL
+#define FAULT_DET_IMU_PMU            0x00010000UL
 
 #define FAULT_DET_TOF_TX_DMA         1U
 #define FAULT_DET_TOF_HIST_DMA       2U
@@ -66,6 +67,10 @@ _Static_assert(FAULT_N <= 32, "fault bits must fit uint32_t");
 #define FAULT_DET_GPS_OVERSIZE       2U
 #define FAULT_DET_GPS_NAK            3U
 #define FAULT_DET_GPS_RX_OVERFLOW    4U
+
+#define FAULT_DET_GPS_INIT           0x80000000UL
+
+#define FAULT_DET_RF_READBACK        0x80000000UL
 
 typedef struct {
     uint16_t count;

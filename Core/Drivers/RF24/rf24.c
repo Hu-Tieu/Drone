@@ -91,18 +91,19 @@ static void rf24_spi_begin(void)
     RF24_CSN_LOW();
 }
 
-static void rf24_dma_start(uint8_t part)
+static DrvStatus_t rf24_dma_start(uint8_t part)
 {
     g_rf24_dma_part = (uint8_t)(part + 1U);
     RF24_CSN_LOW();
     const HAL_StatusTypeDef st = HAL_SPI_Transmit_DMA(&hspi1, g_rf24_tx_buf[part], sizeof(g_rf24_tx_buf[part]));
     if (st != HAL_OK)
     {
-        (void)Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
         RF24_CSN_HIGH();
         g_rf24_dma_part = 0U;
         sending = 0U;
+        return Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
     }
+    return DRV_OK;
 }
 
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
@@ -112,7 +113,7 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
     RF24_CSN_HIGH();
     if (g_rf24_dma_part < RF24_DMA_PARTS)
     {
-        rf24_dma_start(g_rf24_dma_part);
+        (void)rf24_dma_start(g_rf24_dma_part);
     }
     else
     {
@@ -160,9 +161,11 @@ uint8_t readReg(uint8_t reg)
 
     rf24_spi_begin();
 
-    (void)HAL_SPI_TransmitReceive(&hspi1, tx, rx, 2, 10U);
+    const HAL_StatusTypeDef st = HAL_SPI_TransmitReceive(&hspi1, tx, rx, 2, 10U);
 
     RF24_CSN_HIGH();
+    if (st != HAL_OK)
+        (void)Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
 
     return rx[1];
 }
@@ -182,9 +185,11 @@ static void writeBuf(uint8_t reg,uint8_t *buf,uint8_t len)
 
     spi(CMD_W_REGISTER | reg);
 
-    (void)HAL_SPI_Transmit(&hspi1, buf, len, 10U);
+    const HAL_StatusTypeDef st = HAL_SPI_Transmit(&hspi1, buf, len, 10U);
 
     RF24_CSN_HIGH();
+    if (st != HAL_OK)
+        (void)Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
 }
 
 /* ============================================================
@@ -196,9 +201,11 @@ static void readPayload(uint8_t *buf,uint8_t len)
 
     spi(CMD_R_RX_PAYLOAD);
 
-    (void)HAL_SPI_Receive(&hspi1, buf, len, 10U);
+    const HAL_StatusTypeDef st = HAL_SPI_Receive(&hspi1, buf, len, 10U);
 
     RF24_CSN_HIGH();
+    if (st != HAL_OK)
+        (void)Fault_Hal(FAULT_SPI1, st, HAL_SPI_GetError(&hspi1));
 }
 
 static void flushTX()
@@ -242,7 +249,16 @@ uint8_t readPayloadWidth()
  *                            INIT
  * ============================================================ */
 
-void NRF24_Init(void)
+static DrvStatus_t rf24_check_reg(uint8_t reg, uint8_t expect)
+{
+    const uint8_t val = readReg(reg);
+    if (val == expect)
+        return DRV_OK;
+    Fault_Report(FAULT_SPI1, DRV_ERR_DATA, FAULT_DET_RF_READBACK | ((uint32_t)reg << 8) | val);
+    return DRV_ERR_DATA;
+}
+
+DrvStatus_t NRF24_Init(void)
 {
     RF24_CE_LOW();
     flushTX();
@@ -281,10 +297,17 @@ void NRF24_Init(void)
     HAL_Delay(5);
 
     flushTX();
+
+    DrvStatus_t st = rf24_check_reg(REG_CONFIG, 0x0EU);
+    if (st == DRV_OK)
+        st = rf24_check_reg(REG_SETUP_AW, 0x03U);
+    if (st == DRV_OK)
+        st = rf24_check_reg(REG_RX_PW_P0, 32U);
+    return st;
 }
 static void pidAssemblerReset(void);
 
-void NRF24_ResetLink(void)
+DrvStatus_t NRF24_ResetLink(void)
 {
     RF24_CE_LOW();
     flushTX();
@@ -294,6 +317,7 @@ void NRF24_ResetLink(void)
     sending = 0U;
     g_rf24_tx_started_at_ms = HAL_GetTick();
     pidAssemblerReset();
+    return rf24_check_reg(REG_CONFIG, 0x0EU);
 }
 
 void delay_us(uint32_t us)
@@ -1346,7 +1370,7 @@ static void buildBlockFrame(BlockFrame96_t *frame, uint16_t seq)
     TelemBlocks_Pack(frame->c, seq, g_rf24_sys, buildLegacyPacket);
 }
 
-void NRF24_Send(void)
+DrvStatus_t NRF24_Send(void)
 {
     if (sending || ((readReg(REG_FIFO_STATUS) & FIFO_RX_EMPTY) == 0U))
     {
@@ -1365,7 +1389,7 @@ void NRF24_Send(void)
         }
         else
         {
-            return;
+            return DRV_ERR_BUSY;
         }
     }
 
@@ -1394,7 +1418,7 @@ void NRF24_Send(void)
 
     g_rf24_tx_started_at_ms = HAL_GetTick();
     sending = 1;
-    rf24_dma_start(0U);
+    return rf24_dma_start(0U);
 }
 
 void NRF24_IRQHandler(void)

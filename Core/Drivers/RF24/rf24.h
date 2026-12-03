@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "stm32f4xx_hal.h"
 #include "flight_system.h"
+#include "5_Supervisor/fault_report.h"
 
 #define PID_RX_SCALE 100.0f
 
@@ -703,9 +704,9 @@ _Static_assert(sizeof(RxResetSensors_t) == 42, "RxResetSensors size error");
  * ============================================================ */
 
 void NRF24_IRQHandler(void);
-void NRF24_Init(void);
-void NRF24_ResetLink(void);
-void NRF24_Send(void);
+DrvStatus_t NRF24_Init(void);
+DrvStatus_t NRF24_ResetLink(void);
+DrvStatus_t NRF24_Send(void);
 void NRF24_BindControlSystem(ControlSystem_t *sys);
 bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t length);
 uint8_t NRF24_IsRateAnglePidReceived(void);
