@@ -792,7 +792,9 @@ void IMU_Init(void) {
 
 uint32_t IMU_MsSinceLastSample(void)
 {
-    return HAL_GetTick() - g_last_sample_ms;
+    const uint32_t last = g_last_sample_ms;
+    const uint32_t age = HAL_GetTick() - last;
+    return (age > 0x7FFFFFFFUL) ? 0U : age;
 }
 
 void IMU_TouchSampleTimer(void)
