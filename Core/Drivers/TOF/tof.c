@@ -1,8 +1,15 @@
 #include "tof.h"
 #include "custom_ranging_sensor.h"
 #include "vl53lx_api_core.h"
+#include "vl53lx_api.h"
+#include "vl53lx_platform.h"
+#include "6_Runtime/runtime_diag.h"
+#include "6_Runtime/scheduler.h"
+#include "fmpi2c.h"
 #include "5_Supervisor/fault_report.h"
 #include <string.h>
+
+extern volatile uint16_t vl53lx_tx_dma_err_count;
 
 long tof_last_distance_mm = 0;
 volatile uint16_t tof_sample_sequence = 0U;
@@ -131,23 +138,103 @@ DrvStatus_t TOF_Reinitialize(void)
     return TOF_Init();
 }
 
-static int32_t TOF_SoftRestart(void)
+/* ============================================================
+ *                 SOFT RESTART (ONE STEP PER CALL)
+ * ============================================================ */
+typedef enum {
+    TOF_RS_IDLE = 0,
+    TOF_RS_STOP,
+    TOF_RS_LOAD,
+    TOF_RS_ARM,
+    TOF_RS_VERIFY,
+    TOF_RS_N
+} TofRestartStep_t;
+
+static TofRestartStep_t tof_rs_step = TOF_RS_IDLE;
+static uint16_t tof_rs_dma_err = 0U;
+uint16_t tof_rs_step_max_us[TOF_RS_N];
+
+static int32_t tof_rs_run(TofRestartStep_t step)
 {
     VL53L3CX_Object_t *obj = TOF_Obj();
 
-    VL53LX_HistDmaAbort();
-    if ((obj == NULL) || (obj->IsInitialized == 0U))
-        return BSP_ERROR_NO_INIT;
+    switch (step)
+    {
+    case TOF_RS_STOP:
+        VL53LX_HistDmaAbort();
+        if ((obj == NULL) || (obj->IsInitialized == 0U))
+            return BSP_ERROR_NO_INIT;
+        tof_rs_dma_err = vl53lx_tx_dma_err_count;
+        if (obj->IsRanging != 0U)
+            (void)VL53LX_StopMeasurement(obj);
+        obj->IsRanging = 0U;
+        return BSP_ERROR_NONE;
 
-    if (obj->IsRanging != 0U)
-        (void)CUSTOM_RANGING_SENSOR_Stop(CUSTOM_VL53L3CX);
-    obj->IsRanging = 0U;
+    case TOF_RS_LOAD:
+        return (VL53LX_StartMeasurement(obj) == VL53LX_ERROR_NONE) ? BSP_ERROR_NONE : BSP_ERROR_COMPONENT_FAILURE;
 
-    return CUSTOM_RANGING_SENSOR_Start(CUSTOM_VL53L3CX, RS_MODE_ASYNC_CONTINUOUS);
+    case TOF_RS_ARM:
+        if (VL53LX_ClearInterruptAndStartMeasurement(obj) != VL53LX_ERROR_NONE)
+            return BSP_ERROR_COMPONENT_FAILURE;
+        obj->IsRanging = 1U;
+        obj->IsContinuous = 1U;
+        obj->IsBlocking = 0U;
+        return BSP_ERROR_NONE;
+
+    case TOF_RS_VERIFY:
+        if (VL53LX_TxDmaActive() != 0U)
+            return BSP_ERROR_BUSY;
+        return (vl53lx_tx_dma_err_count == tof_rs_dma_err) ? BSP_ERROR_NONE : BSP_ERROR_BUS_ACKNOWLEDGE_FAILURE;
+
+    default:
+        return BSP_ERROR_WRONG_PARAM;
+    }
+}
+
+static uint8_t tof_probe(void)
+{
+    return (uint8_t)(HAL_FMPI2C_IsDeviceReady(&hfmpi2c1, VL53L3CX_DEVICE_ADDRESS, 1U, 1U) == HAL_OK);
+}
+
+static DrvStatus_t tof_rs_service(uint8_t on_ground)
+{
+    const TofRestartStep_t step = tof_rs_step;
+    const uint32_t c0 = Diag_Cycles();
+    const int32_t ret = tof_rs_run(step);
+    const uint32_t us = (DWT->CYCCNT - c0) / (SystemCoreClock / 1000000U);
+    if (us > tof_rs_step_max_us[step])
+        tof_rs_step_max_us[step] = (uint16_t)((us > 0xFFFFU) ? 0xFFFFU : us);
+
+    if ((ret == BSP_ERROR_BUSY) && (step == TOF_RS_VERIFY))
+        return DRV_ERR_BUSY;
+    if ((ret == BSP_ERROR_NONE) && (step != TOF_RS_VERIFY))
+    {
+        tof_rs_step = (TofRestartStep_t)(step + 1);
+        return DRV_ERR_BUSY;
+    }
+
+    tof_rs_step = TOF_RS_IDLE;
+    DrvStatus_t st = tof_drv(ret);
+    if (st != DRV_OK)
+    {
+        VL53L3CX_Object_t *obj = TOF_Obj();
+        if (obj != NULL)
+            obj->IsRanging = 0U;
+        if ((ret == BSP_ERROR_NO_INIT) && (on_ground != 0U) && (tof_probe() != 0U))
+            st = TOF_Reinitialize();
+    }
+    if (st == DRV_OK)
+        Scheduler_SetFlagFromISR(FLAG_VL53CX_IRQ);
+    Fault_Report(FAULT_TOF_STALL, (st == DRV_OK) ? DRV_ERR_STALE : st,
+                 ((uint32_t)tof_fail_count << 24) | ((uint32_t)step << 20) | ((uint32_t)ret & 0xFFFFFU));
+    return st;
 }
 
 DrvStatus_t TOF_Watchdog(uint32_t now_ms, uint8_t on_ground)
 {
+    if (tof_rs_step != TOF_RS_IDLE)
+        return tof_rs_service(on_ground);
+
     if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
     {
         tof_fail_count = 0U;
@@ -165,25 +252,21 @@ DrvStatus_t TOF_Watchdog(uint32_t now_ms, uint8_t on_ground)
     if ((tof_fail_count > 0U) && ((now_ms - tof_retry_ms) < gap))
         return DRV_ERR_STALE;
 
-    const int32_t ret = TOF_SoftRestart();
-    DrvStatus_t st = tof_drv(ret);
-    if ((st != DRV_OK) && (on_ground != 0U))
-        st = TOF_Reinitialize();
-
-    tof_retry_ms = HAL_GetTick();
+    tof_retry_ms = now_ms;
     if (tof_fail_count < 0xFFU)
         tof_fail_count++;
-    Fault_Report(FAULT_TOF_STALL, (st == DRV_OK) ? DRV_ERR_STALE : st,
-                 ((uint32_t)tof_fail_count << 24) | ((uint32_t)ret & 0xFFFFFFU));
-    return st;
+    tof_rs_step = TOF_RS_STOP;
+    return tof_rs_service(on_ground);
 }
 
 DrvStatus_t TOF_Read(long *distance, uint8_t *valid)
 {
-    const int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
-
     if (valid != NULL)
         *valid = 0U;
+    if ((tof_rs_step != TOF_RS_IDLE) && (tof_rs_step != TOF_RS_VERIFY))
+        return DRV_ERR_BUSY;
+
+    const int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
     if (ret == BSP_ERROR_BUSY)
         return DRV_ERR_BUSY;
 
