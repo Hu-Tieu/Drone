@@ -11,6 +11,7 @@
 #include "Battery/battery.h"
 #include "5_Supervisor/debug_mode.h"
 #include "5_Supervisor/fault_report.h"
+#include "5_Supervisor/rc_failsafe.h"
 #include <string.h>
 #include <math.h>
 
@@ -267,8 +268,9 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
         AltEst_Update(sys);
 
         const uint8_t alt_hold_allow =
-            (uint8_t)((FlightMode_Get() == SYSTEM_MODE_FLIGHT) &&
-                      (FlightMode_GetConfig()->enable_velocity != 0U) &&
+            (uint8_t)((((FlightMode_Get() == SYSTEM_MODE_FLIGHT) &&
+                        (FlightMode_GetConfig()->enable_velocity != 0U)) ||
+                       (RcFailsafe_Descending() != 0U)) &&
                       (GroundDetector_IsOnGround() == 0U) &&
                       (FlightMode_PidEnabled(sys) != 0U));
         const uint8_t alt_airborne =
@@ -325,7 +327,8 @@ static void handle_rf24(SchedulerContext_t *ctx) {
 
 static void handle_receiver(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    if (Receiver_ProcessIBUS(&g_receiver, &sys->sensor.ibus)) {
+    if (Receiver_ProcessIBUS(&g_receiver, &sys->sensor.ibus) &&
+        (RcFailsafe_OnFrame(sys) == 0U)) {
         SystemMode_t requested_mode = Receiver_DecodeMode(&sys->sensor.ibus);
         FlightMode_HandleRequest(sys, requested_mode);
         Setpoint_FromReceiver(&sys->sensor, &sys->signals, FlightMode_Get());
@@ -361,6 +364,7 @@ static void handle_tof(SchedulerContext_t *ctx) {
 static void handle_lower(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     (void)Receiver_CheckLink(&g_receiver);
+    RcFailsafe_Update(sys, HAL_GetTick());
     (void)TOF_Watchdog(HAL_GetTick(), (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
     if ((PWM_MotorTest_IsActive() != 0U) &&
         ((FlightMode_Get() != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))

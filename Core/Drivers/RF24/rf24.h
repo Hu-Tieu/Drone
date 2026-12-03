@@ -160,6 +160,9 @@ typedef struct __attribute__((packed))
 #define TELEM_VIB_ACCEL_SCALE            1000.0f
 #define TELEM_TEMP_SCALE                 100.0f
 #define TELEM_CTRL_PID_RATE_ANGLE_SET    0x01U
+#define TELEM_CTRL_RC_FAILSAFE           0x02U
+#define TELEM_CTRL_RC_FS_NOFRAME         0x04U
+#define TELEM_CTRL_RC_FS_DESCEND         0x08U
 #define TELEM_KF_SCALE                   1.0e8f
 
 #define TELEM_SCALE                      1000.0f

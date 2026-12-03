@@ -4,6 +4,7 @@
 #include "3_Control/altitude_hold.h"
 #include "flight_system.h"
 #include "Lib/math_utils.h"
+#include "5_Supervisor/rc_failsafe.h"
 
 /* ============================================================
  *                       ALTITUDE HOLD
@@ -112,6 +113,9 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
     else if (s < -ALT_STICK_DEADBAND)
         vz_stick = (s + ALT_STICK_DEADBAND) /
                    (center - ALT_STICK_DEADBAND) * ALT_DESCEND_RATE_MAX;
+
+    if (RcFailsafe_Descending() != 0U)
+        vz_stick = -RC_FS_DESCENT_RATE;
 
     sig->position_sp.z += vz_stick * dt;
     sig->position_sp.z = clampf(sig->position_sp.z,

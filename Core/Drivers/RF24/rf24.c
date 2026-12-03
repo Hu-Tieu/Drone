@@ -7,6 +7,7 @@
 #include "PWM/PWM.h"
 #include "5_Supervisor/debug_mode.h"
 #include "5_Supervisor/fault_report.h"
+#include "5_Supervisor/rc_failsafe.h"
 #include "telem_blocks.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include <string.h>
@@ -1039,7 +1040,10 @@ static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
         (((sys->alt_hold.engaged != 0U) && (sys->alt_hold.blend < 1.0f))
             ? TELEM_ALT_BLENDING : 0U));
     p->throttle_stick = f32_to_u8_weight(sys->signals.throttle_stick);
-    p->ctrl_flags = (uint8_t)((g_rate_angle_pid_received != 0U) ? TELEM_CTRL_PID_RATE_ANGLE_SET : 0U);
+    p->ctrl_flags = (uint8_t)(((g_rate_angle_pid_received != 0U) ? TELEM_CTRL_PID_RATE_ANGLE_SET : 0U) |
+                              ((RcFailsafe_Active() != 0U) ? TELEM_CTRL_RC_FAILSAFE : 0U) |
+                              (((RcFailsafe_Source() & RC_FS_SRC_NOFRAME) != 0U) ? TELEM_CTRL_RC_FS_NOFRAME : 0U) |
+                              ((RcFailsafe_Descending() != 0U) ? TELEM_CTRL_RC_FS_DESCEND : 0U));
     p->alt_reanchor = e->reanchor_count;
     p->alt_stick_center = f32_to_u8_weight(sys->alt_hold.stick_center);
 }

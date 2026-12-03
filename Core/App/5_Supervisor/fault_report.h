@@ -44,6 +44,7 @@ typedef enum {
     FAULT_RC_RESTART,
     FAULT_LOOP_OVERRUN,
     FAULT_TOF_INIT,
+    FAULT_RC_FAILSAFE,
 
     FAULT_N
 } FaultSrc_t;
