@@ -43,38 +43,50 @@ HAL_StatusTypeDef Battery_Reinit(void)
  *                          PROCESS
  * ============================================================ */
 
-void Battery_Read(float *vbat, uint8_t channel)
+DrvStatus_t Battery_Read(float *vbat, uint8_t channel, uint32_t *detail)
 {
-    if (vbat == NULL) return;
-    if (channel > 1) return;
+    if ((vbat == NULL) || (channel > 1U))
+        return DRV_ERR_PARAM;
 
-    uint32_t start = (channel == 0) ? 0 : ADC_BUFFER_LENGTH/2;
-    uint32_t end   = start + ADC_BUFFER_LENGTH/2;
+    const uint32_t start = (channel == 0U) ? 0U : ADC_BUFFER_LENGTH / 2U;
+    const uint32_t end   = start + ADC_BUFFER_LENGTH / 2U;
 
-    uint32_t sum_vbat = 0;
-    uint32_t sum_vref = 0;
+    uint32_t sum_vbat = 0U;
+    uint32_t sum_vref = 0U;
 
-    for (uint32_t i = start; i < end; i += 2)
+    for (uint32_t i = start; i < end; i += 2U)
     {
         sum_vbat += adc_buffer[i];
-        sum_vref += adc_buffer[i+1];
+        sum_vref += adc_buffer[i + 1U];
     }
 
-    float samples = ADC_BUFFER_LENGTH / 4.0f;
+    const float samples = ADC_BUFFER_LENGTH / 4.0f;
+    const float raw_vbat_avg = (float)sum_vbat / samples;
+    const float raw_vref_avg = (float)sum_vref / samples;
 
-    float raw_vbat_avg = sum_vbat / samples;
-    float raw_vref_avg = sum_vref / samples;
-
-    float vdda = 3.3f * ((float)(*VREFINT_CAL_ADDR) / raw_vref_avg);
+    const float vdda = (raw_vref_avg > 0.0f) ?
+                       3.3f * ((float)(*VREFINT_CAL_ADDR) / raw_vref_avg) : 0.0f;
 
     const float divider_gain = (R_TOP + R_BOTTOM) / R_BOTTOM;
     const float adc_scale = divider_gain / 4095.0f;
+    const float vbat_new = raw_vbat_avg * vdda * adc_scale;
 
-    float vbat_new = raw_vbat_avg * vdda * adc_scale;
+    if (!((vdda >= BATTERY_VDDA_MIN) && (vdda <= BATTERY_VDDA_MAX) &&
+          (vbat_new >= 0.0f) && (vbat_new <= BATTERY_VBAT_MAX)))
+    {
+        if (detail != NULL)
+        {
+            const float vb = (vbat_new > 65.535f) ? 65.535f : ((vbat_new > 0.0f) ? vbat_new : 0.0f);
+            const float vd = (vdda > 65.535f) ? 65.535f : ((vdda > 0.0f) ? vdda : 0.0f);
+            *detail = ((uint32_t)(vd * 1000.0f) << 16) | (uint32_t)(vb * 1000.0f);
+        }
+        return DRV_ERR_DATA;
+    }
 
     vbat_filtered =
         (1.0f - BATTERY_LPF_ALPHA) * vbat_filtered +
         BATTERY_LPF_ALPHA * vbat_new;
 
     *vbat = vbat_filtered;
+    return DRV_OK;
 }

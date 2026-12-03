@@ -12,6 +12,8 @@
 #include "5_Supervisor/debug_mode.h"
 #include "5_Supervisor/fault_report.h"
 #include "5_Supervisor/rc_failsafe.h"
+#include "5_Supervisor/arm_check.h"
+#include "5_Supervisor/battery_monitor.h"
 #include <string.h>
 #include <math.h>
 
@@ -311,13 +313,11 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
 
 static void handle_vbat_half(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    Battery_Read(&sys->sensor.battery, BATTERY_BUF_HALF);
-    BatteryMonitor_Update(sys->sensor.battery);
+    BatteryMonitor_OnSample(&sys->sensor.battery, BATTERY_BUF_HALF);
 }
 static void handle_vbat_full(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
-    Battery_Read(&sys->sensor.battery, BATTERY_BUF_FULL);
-    BatteryMonitor_Update(sys->sensor.battery);
+    BatteryMonitor_OnSample(&sys->sensor.battery, BATTERY_BUF_FULL);
 }
 
 static void handle_rf24(SchedulerContext_t *ctx) {
@@ -365,6 +365,8 @@ static void handle_lower(SchedulerContext_t *ctx) {
     ControlSystem_t *sys = (ControlSystem_t *)ctx->sys;
     (void)Receiver_CheckLink(&g_receiver);
     RcFailsafe_Update(sys, HAL_GetTick());
+    BatteryMonitor_Service(HAL_GetTick(), (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
+    ArmCheck_Update(sys, HAL_GetTick());
     (void)TOF_Watchdog(HAL_GetTick(), (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
     if ((PWM_MotorTest_IsActive() != 0U) &&
         ((FlightMode_Get() != SYSTEM_MODE_TEST) || (PWM_MotorTest_Run(HAL_GetTick()) == 0U)))

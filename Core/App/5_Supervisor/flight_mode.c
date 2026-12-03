@@ -6,6 +6,7 @@
 #include "PWM/PWM.h"
 #include "RF24/rf24.h"
 #include "5_Supervisor/debug_mode.h"
+#include "5_Supervisor/arm_check.h"
 
 const ModeConfig_t mode_table[] = {
     [SYSTEM_MODE_SAFETY] = {
@@ -55,6 +56,16 @@ const ModeConfig_t *FlightMode_GetConfig(void)
     return cfg;
 }
 
+uint8_t FlightMode_RearmPending(void)
+{
+    return safety_rearm_required;
+}
+
+static uint8_t is_armed(SystemMode_t m)
+{
+    return (uint8_t)((m == SYSTEM_MODE_IDLE) || (m == SYSTEM_MODE_FLIGHT));
+}
+
 uint8_t FlightMode_PidEnabled(const ControlSystem_t *sys)
 {
     return (uint8_t)((mode != SYSTEM_MODE_TEST) && (mode != SYSTEM_MODE_DEBUG) &&
@@ -79,9 +90,8 @@ void FlightMode_HandleRequest(ControlSystem_t *sys, SystemMode_t requested_mode)
         requested_mode = SYSTEM_MODE_SAFETY;
     if ((requested_mode == SYSTEM_MODE_FLIGHT) && (AccelOffset_IsValid() == 0U))
         requested_mode = SYSTEM_MODE_SAFETY;
-    if ((NRF24_IsRateAnglePidReceived() == 0U) &&
-        ((requested_mode == SYSTEM_MODE_IDLE) || (requested_mode == SYSTEM_MODE_FLIGHT)) &&
-        (mode != SYSTEM_MODE_IDLE) && (mode != SYSTEM_MODE_FLIGHT))
+    if ((is_armed(requested_mode) != 0U) && (is_armed(mode) == 0U) &&
+        ((ArmCheck_Mask() & (uint8_t)~ARM_BLK_REARM) != 0U))
         requested_mode = SYSTEM_MODE_SAFETY;
     if ((BatteryMonitor_IsLow() != 0U) && (mode == SYSTEM_MODE_SAFETY))
         requested_mode = SYSTEM_MODE_SAFETY;
@@ -98,6 +108,9 @@ void FlightMode_HandleRequest(ControlSystem_t *sys, SystemMode_t requested_mode)
     {
         mode = requested_mode;
     }
+
+    if ((is_armed(mode) != 0U) && (is_armed(previous_mode) == 0U))
+        ArmCheck_Consume();
 
     if (mode != previous_mode)
     {

@@ -8,6 +8,7 @@
 #include "5_Supervisor/debug_mode.h"
 #include "5_Supervisor/fault_report.h"
 #include "5_Supervisor/rc_failsafe.h"
+#include "5_Supervisor/arm_check.h"
 #include "telem_blocks.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include <string.h>
@@ -571,6 +572,14 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             g_last_pid_code = FAULT_CLEAR_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
             return true;
+        }
+
+        if (pkt.values[0] == (int16_t)RX_ARM_PERMIT_MAGIC)
+        {
+            const uint8_t ok = ArmCheck_Grant();
+            g_last_pid_code = (ok != 0U) ? ARM_PERMIT_ACK_CODE : ARM_PERMIT_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
         }
 
         if (pkt.values[0] == (int16_t)RX_TELEM_CFG_MAGIC)
@@ -1162,10 +1171,7 @@ static void build_fault(Packet10_t *p, uint16_t seq)
     const uint32_t latched = Fault_Latched();
     p->latched = latched;
 
-    uint8_t n_set = 0U;
-    for (uint8_t k = 0U; k < (uint8_t)FAULT_N; k++)
-        n_set = (uint8_t)(n_set + ((latched >> k) & 1UL));
-    p->n_set = n_set;
+    p->arm_block = ArmCheck_Mask();
 
     uint8_t filled = 0U;
     const uint8_t start = cursor;

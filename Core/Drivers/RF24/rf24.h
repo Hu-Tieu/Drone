@@ -206,6 +206,10 @@ typedef struct __attribute__((packed))
 #define RX_FAULT_CLEAR_MAGIC     0x4643U
 #define FAULT_CLEAR_ACK_CODE     22U
 
+#define RX_ARM_PERMIT_MAGIC      0x4152U
+#define ARM_PERMIT_ACK_CODE      23U
+#define ARM_PERMIT_REJECT_ACK_CODE 24U
+
 #define RX_GPS_CONFIG_MAGIC      0x4743U
 #define GPS_CFG_FLAG_RECEIVER    0x0001U
 #define GPS_CONFIG_ACK_CODE      14U
@@ -581,7 +585,7 @@ typedef struct __attribute__((packed))
     uint16_t sequence;
 
     uint32_t latched;
-    uint8_t  n_set;
+    uint8_t  arm_block;
     TelemFaultEntry_t e[TELEM_FAULT_ENTRIES];
 } Packet10_t;
 
