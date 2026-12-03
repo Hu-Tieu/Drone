@@ -13,6 +13,7 @@
 #include "5_Supervisor/fault_report.h"
 #include "5_Supervisor/rc_failsafe.h"
 #include "5_Supervisor/arm_check.h"
+#include "5_Supervisor/health.h"
 #include "5_Supervisor/battery_monitor.h"
 #include <string.h>
 #include <math.h>
@@ -366,6 +367,7 @@ static void handle_lower(SchedulerContext_t *ctx) {
     (void)Receiver_CheckLink(&g_receiver);
     RcFailsafe_Update(sys, HAL_GetTick());
     BatteryMonitor_Service(HAL_GetTick(), (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
+    Health_Update(sys, HAL_GetTick());
     ArmCheck_Update(sys, HAL_GetTick());
     (void)TOF_Watchdog(HAL_GetTick(), (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
     if ((PWM_MotorTest_IsActive() != 0U) &&

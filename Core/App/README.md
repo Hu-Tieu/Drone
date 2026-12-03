@@ -44,7 +44,7 @@
 | 🟢 `2_Guidance/` | Drone cần đi đâu? | `setpoint_generator` (tay cầm → góc / rate yaw / lực đẩy) |
 | 🟠 `3_Control/` | Cần lực và mômen bao nhiêu? | `angle_controller` (vòng ngoài), `rate_controller` (vòng trong), `altitude_hold`, `command_compose` (torque PID + feedforward, thrust bù nghiêng) |
 | 🔴 `4_Actuation/` | Chia ra 4 motor thế nào? | `motor_mixer` (quad X, KF online), `motor_output` (mô hình nghịch motor, PWM) |
-| 🛡️ `5_Supervisor/` | Khi nào phải dừng? | `flight_mode` (chế độ + điều kiện ARM), `ground_detector`, `battery_monitor`, `fault_watchdog` (IMU treo → cắt motor) |
+| 🛡️ `5_Supervisor/` | Khi nào phải dừng? | `flight_mode` (chế độ), `fault_report` (lỗi), `health` (sức khỏe), `arm_check` (điều kiện ARM), `rc_failsafe`, `ground_detector`, `battery_monitor`, `fault_watchdog` (IMU treo → cắt motor). Chi tiết: [5_Supervisor/README.md](5_Supervisor/README.md) |
 | ⏱️ `6_Runtime/` | Khi nào chạy cái gì? | `scheduler` (tick TIM6, cờ, callback ngắt), `task_table` (bảng tác vụ + pipeline mỗi mẫu IMU), `runtime_diag`, `timebase` |
 | ⚙️ `Config/` | Tham số | `vehicle_params.h` (vật lý drone), `filter_params` (bộ lọc, chỉnh từ PC), `flight_params` (cất cánh, chỉnh từ PC) |
 | 🧮 `Lib/` | Toán dùng chung | `math_utils.h`, `lowpass_filter`, `pid` |

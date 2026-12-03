@@ -164,6 +164,9 @@ typedef struct __attribute__((packed))
 #define TELEM_CTRL_RC_FAILSAFE           0x02U
 #define TELEM_CTRL_RC_FS_NOFRAME         0x04U
 #define TELEM_CTRL_RC_FS_DESCEND         0x08U
+#define TELEM_CTRL_HLT_WARN_ALT          0x10U
+#define TELEM_CTRL_HLT_WARN_BATT         0x20U
+#define TELEM_CTRL_HLT_WARN_SENSOR       0x40U
 #define TELEM_KF_SCALE                   1.0e8f
 
 #define TELEM_SCALE                      1000.0f

@@ -9,6 +9,7 @@
 #include "5_Supervisor/fault_report.h"
 #include "5_Supervisor/rc_failsafe.h"
 #include "5_Supervisor/arm_check.h"
+#include "5_Supervisor/health.h"
 #include "telem_blocks.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include <string.h>
@@ -1076,7 +1077,10 @@ static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->ctrl_flags = (uint8_t)(((g_rate_angle_pid_received != 0U) ? TELEM_CTRL_PID_RATE_ANGLE_SET : 0U) |
                               ((RcFailsafe_Active() != 0U) ? TELEM_CTRL_RC_FAILSAFE : 0U) |
                               (((RcFailsafe_Source() & RC_FS_SRC_NOFRAME) != 0U) ? TELEM_CTRL_RC_FS_NOFRAME : 0U) |
-                              ((RcFailsafe_Descending() != 0U) ? TELEM_CTRL_RC_FS_DESCEND : 0U));
+                              ((RcFailsafe_Descending() != 0U) ? TELEM_CTRL_RC_FS_DESCEND : 0U) |
+                              (((Health_Warn() & HLT_ALT) != 0U) ? TELEM_CTRL_HLT_WARN_ALT : 0U) |
+                              (((Health_Warn() & HLT_BATT) != 0U) ? TELEM_CTRL_HLT_WARN_BATT : 0U) |
+                              (((Health_Warn() & (HLT_IMU | HLT_BARO)) != 0U) ? TELEM_CTRL_HLT_WARN_SENSOR : 0U));
     p->alt_reanchor = e->reanchor_count;
     p->alt_stick_center = f32_to_u8_weight(sys->alt_hold.stick_center);
 }
