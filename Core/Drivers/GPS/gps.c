@@ -567,6 +567,32 @@ static GPS_AckResult_t gps_save_flash(void)
     return ubx_valset_send_wait(&m);
 }
 
+static uint8_t gnss_mask_known = 0U;
+static uint8_t gnss_mask_applied = 0U;
+
+static void valset_filter(ValsetMsg_t *m)
+{
+    valset_begin(m, UBX_LAYER_RAM);
+    valset_add(m, CFG_NAVSPG_INFIL_MINELEV, (uint8_t)rx_cfg.min_elev_deg, 1U);
+    valset_add(m, CFG_NAVSPG_INFIL_MINCNO,  rx_cfg.min_cno_dbhz,          1U);
+}
+
+static void valset_signal(ValsetMsg_t *m)
+{
+    static const struct { uint32_t key; uint8_t bit; } sig[] = {
+        { CFG_SIGNAL_GPS_ENA,  GPS_GNSS_GPS  },
+        { CFG_SIGNAL_SBAS_ENA, GPS_GNSS_SBAS },
+        { CFG_SIGNAL_GAL_ENA,  GPS_GNSS_GAL  },
+        { CFG_SIGNAL_BDS_ENA,  GPS_GNSS_BDS  },
+        { CFG_SIGNAL_QZSS_ENA, GPS_GNSS_QZSS },
+        { CFG_SIGNAL_GLO_ENA,  GPS_GNSS_GLO  },
+    };
+
+    valset_begin(m, UBX_LAYER_RAM);
+    for (uint8_t i = 0U; i < (uint8_t)(sizeof(sig) / sizeof(sig[0])); i++)
+        valset_add(m, sig[i].key, ((rx_cfg.gnss_mask & sig[i].bit) != 0U) ? 1U : 0U, 1U);
+}
+
 static HAL_StatusTypeDef gps_configure(void)
 {
     static const uint32_t bauds[] = { GPS_TARGET_BAUD, GPS_DEFAULT_BAUD, GPS_LEGACY_BAUD };
@@ -612,6 +638,16 @@ static HAL_StatusTypeDef gps_configure(void)
         valset_begin(&m, UBX_LAYER_RAM);
         valset_add(&m, CFG_MSGOUT_UBX_NAV_COV_UART1, GPS_NAV_COV_RATE, 1U);
         stats.cov_cfg = ubx_valset_send_wait(&m);
+
+        valset_filter(&m);
+        (void)ubx_valset_send_wait(&m);
+
+        if ((gnss_mask_known == 0U) || (gnss_mask_applied != rx_cfg.gnss_mask))
+        {
+            valset_signal(&m);
+            gnss_mask_known = (uint8_t)(ubx_valset_send_wait(&m) == GPS_ACK_OK);
+            gnss_mask_applied = rx_cfg.gnss_mask;
+        }
     }
 
     stats.init_result = GPS_INIT_OK;
@@ -634,8 +670,6 @@ static uint8_t  cfg_tries = 0U;
 static uint32_t cfg_sent_tick = 0U;
 static GPS_CfgStatus_t cfg_status = GPS_CFG_IDLE;
 static uint8_t  cfg_count = 0U;
-static uint8_t  gnss_mask_known = 0U;
-static uint8_t  gnss_mask_applied = 0U;
 
 static HAL_StatusTypeDef cfg_send_main(void)
 {
@@ -651,19 +685,9 @@ static HAL_StatusTypeDef cfg_send_main(void)
 
 static HAL_StatusTypeDef cfg_send_signal(void)
 {
-    static const struct { uint32_t key; uint8_t bit; } sig[] = {
-        { CFG_SIGNAL_GPS_ENA,  GPS_GNSS_GPS  },
-        { CFG_SIGNAL_SBAS_ENA, GPS_GNSS_SBAS },
-        { CFG_SIGNAL_GAL_ENA,  GPS_GNSS_GAL  },
-        { CFG_SIGNAL_BDS_ENA,  GPS_GNSS_BDS  },
-        { CFG_SIGNAL_QZSS_ENA, GPS_GNSS_QZSS },
-        { CFG_SIGNAL_GLO_ENA,  GPS_GNSS_GLO  },
-    };
     ValsetMsg_t m;
 
-    valset_begin(&m, UBX_LAYER_RAM);
-    for (uint8_t i = 0U; i < (uint8_t)(sizeof(sig) / sizeof(sig[0])); i++)
-        valset_add(&m, sig[i].key, ((rx_cfg.gnss_mask & sig[i].bit) != 0U) ? 1U : 0U, 1U);
+    valset_signal(&m);
     return ubx_send(UBX_CLASS_CFG, UBX_ID_CFG_VALSET, m.buf, m.len);
 }
 
