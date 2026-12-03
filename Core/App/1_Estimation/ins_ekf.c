@@ -30,7 +30,7 @@ void InsCfg_Default(InsCfg_t *c)
 
     c->arw_g[0] = 9.4e-5f;   c->arw_g[1] = 10.3e-5f;  c->arw_g[2] = 8.4e-5f;
     c->vrw_a[0] = 1.16e-3f;  c->vrw_a[1] = 1.07e-3f;  c->vrw_a[2] = 1.26e-3f;
-    c->rw_bg[0] = 4.8e-6f;   c->rw_bg[1] = 4.8e-6f;   c->rw_bg[2] = 1.9e-6f;
+    c->rw_bg[0] = 4.8e-5f;   c->rw_bg[1] = 4.8e-5f;   c->rw_bg[2] = 1.9e-6f;
     c->rw_ba[0] = 9e-5f;     c->rw_ba[1] = 9e-5f;     c->rw_ba[2] = 9e-4f;
     c->gm_sig_gps[0] = 1.0f; c->gm_sig_gps[1] = 1.1f; c->gm_sig_gps[2] = 1.8f;
     c->gm_tau_gps[0] = 100.0f; c->gm_tau_gps[1] = 70.0f; c->gm_tau_gps[2] = 96.0f;
