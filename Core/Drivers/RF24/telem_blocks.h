@@ -5,6 +5,7 @@
 #include "flight_system.h"
 #include "telem_fields.h"
 #include "1_Estimation/ins_ekf.h"
+#include "1_Estimation/ins_app.h"
 
 /* ============================================================
  *                 FIELD TELEMETRY: LAYOUT
@@ -13,7 +14,7 @@
 #define TB_PAYLOAD_BYTES         30U
 #define TB_RECORD_MAX            (TB_PAYLOAD_BYTES - 1U)
 #define TB_CONTAINERS            2U
-#define TB_MAX_GROUPS            16U
+#define TB_MAX_GROUPS            20U
 #define TB_ENTRIES_PER_CMD       5U
 
 #define TB_CFG_FLAG_CLEAR        0x01U
@@ -38,6 +39,7 @@
 #define TB_GRP_EKF_SIG2          46U
 #define TB_GRP_EKF_OUT           47U
 #define TB_GRP_EKF_CFG           48U
+#define TB_GRP_EKF_CKPT          49U
 
 #define TB_IMU_ACC_SCALE         400.0f
 #define TB_IMU_GYRO_SCALE        2000.0f
@@ -200,6 +202,14 @@ typedef struct __attribute__((packed))
 
 typedef struct __attribute__((packed))
 {
+    uint16_t t01;
+    uint8_t  ck_id;
+    uint8_t  ck_idx;
+    uint8_t  data[INS_APP_CKPT_CHUNK];
+} TbEkfCkpt_t;
+
+typedef struct __attribute__((packed))
+{
     uint8_t id;
     uint8_t seq_lo;
     uint8_t data[TB_PAYLOAD_BYTES];
@@ -222,6 +232,7 @@ _Static_assert(sizeof(TbEkfSig1_t) == 20, "TbEkfSig1 size");
 _Static_assert(sizeof(TbEkfSig2_t) == 22, "TbEkfSig2 size");
 _Static_assert(sizeof(TbEkfOut_t) == 26, "TbEkfOut size");
 _Static_assert(sizeof(TbEkfCfg_t) == 22, "TbEkfCfg size");
+_Static_assert(sizeof(TbEkfCkpt_t) == 28, "TbEkfCkpt size");
 
 typedef uint8_t (*TbLegacyBuilder_t)(uint8_t packet_id, uint8_t out[32], uint16_t seq);
 

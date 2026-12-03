@@ -1,3 +1,4 @@
+#pragma GCC optimize ("fp-contract=off")
 #include "ins_horizon.h"
 #include "ins_quat.h"
 #include <string.h>
@@ -399,6 +400,187 @@ void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3])
 void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m)
 {
     InsHz_PushMeas(h, INS_TOF, t, &dist_m, 1U);
+}
+
+/* ============================================================
+ *                       CHECKPOINT
+ * ============================================================ */
+typedef struct {
+    uint8_t *b;
+    const uint8_t *rb;
+    uint32_t n;
+    uint32_t cap;
+    uint8_t ok;
+} InsSer_t;
+
+static void ser_put(InsSer_t *s, const void *p, uint32_t k)
+{
+    if (!s->ok || s->n + k > s->cap)
+    {
+        s->ok = 0U;
+        return;
+    }
+    memcpy(&s->b[s->n], p, k);
+    s->n += k;
+}
+
+static void ser_get(InsSer_t *s, void *p, uint32_t k)
+{
+    if (!s->ok || s->n + k > s->cap)
+    {
+        s->ok = 0U;
+        memset(p, 0, k);
+        return;
+    }
+    memcpy(p, &s->rb[s->n], k);
+    s->n += k;
+}
+
+static void ser_u8(InsSer_t *s, uint8_t v) { ser_put(s, &v, 1U); }
+static void ser_u32(InsSer_t *s, uint32_t v) { ser_put(s, &v, 4U); }
+static uint8_t get_u8(InsSer_t *s) { uint8_t v; ser_get(s, &v, 1U); return v; }
+static uint32_t get_u32(InsSer_t *s) { uint32_t v; ser_get(s, &v, 4U); return v; }
+
+uint32_t InsHz_CkptSave(const InsHz_t *h, uint8_t *buf, uint32_t cap)
+{
+    if (h->busy)
+        return 0U;
+    InsSer_t s = { .b = buf, .rb = NULL, .n = 0U, .cap = cap, .ok = 1U };
+    const InsEkf_t *e = &h->ekf;
+    ser_u32(&s, h->t_ekf);
+    ser_u8(&s, h->has_t);
+    ser_put(&s, &e->x, sizeof(e->x));
+    for (int i = 0; i < INS_N; i++)
+        ser_put(&s, &e->P[i][i], (uint32_t)(INS_N - i) * sizeof(float));
+    ser_put(&s, e->reject_run, sizeof(e->reject_run));
+    ser_put(&s, e->omega_m, sizeof(e->omega_m));
+    ser_put(&s, &e->p_d_gnd, sizeof(float));
+    ser_u8(&s, e->has_gnd);
+    ser_u8(&s, e->has_duty);
+    ser_put(&s, &e->duty, sizeof(float));
+    ser_u32(&s, e->n_reset);
+
+    ser_u8(&s, (uint8_t)h->imu_n);
+    ser_u32(&s, (h->imu_n > 0U) ? h->imu[h->imu_head].t : 0U);
+    ser_u32(&s, (h->imu_n > 0U) ? h->imu[(h->imu_head + h->imu_n - 1U) % INS_IMU_BUF].t : 0U);
+    ser_u8(&s, (uint8_t)h->nq);
+    for (uint32_t i = 0; i < h->nq; i++)
+    {
+        ser_u8(&s, h->q[i].kind);
+        ser_u32(&s, h->q[i].t);
+        ser_put(&s, h->q[i].z, sizeof(h->q[i].z));
+    }
+    ser_u8(&s, (uint8_t)h->baro_n);
+    for (uint32_t i = 0; i < h->baro_n; i++)
+    {
+        ser_u32(&s, h->baro_t[i]);
+        ser_put(&s, &h->baro_p[i], sizeof(float));
+    }
+    ser_put(&s, &h->p0_baro, sizeof(float));
+    ser_u8(&s, h->has_p0);
+    ser_u8(&s, h->has_origin);
+    ser_put(&s, &h->lat0, sizeof(int32_t));
+    ser_put(&s, &h->lon0, sizeof(int32_t));
+    ser_put(&s, &h->h0, sizeof(int32_t));
+    ser_put(&s, &h->k_n, sizeof(float));
+    ser_put(&s, &h->k_e, sizeof(float));
+
+    const InsStat_t *st = &h->stat;
+    ser_u32(&s, st->n);
+    ser_put(&s, st->sw, sizeof(st->sw));
+    ser_put(&s, st->sww, sizeof(st->sww));
+    ser_put(&s, st->sf, sizeof(st->sf));
+    ser_put(&s, st->zaru_sum, sizeof(st->zaru_sum));
+    ser_u32(&s, st->zaru_n);
+    ser_u32(&s, st->zaru_blocks);
+    ser_u8(&s, st->stationary);
+    ser_u8(&s, h->use_stat);
+    ser_put(&s, &h->stat_g, sizeof(float));
+    ser_u32(&s, h->imu_overflow);
+    ser_u32(&s, h->q_overflow);
+    return s.ok ? s.n : 0U;
+}
+
+uint8_t InsHz_CkptLoad(InsHz_t *h, const InsCfg_t *cfg, const uint8_t *buf, uint32_t n,
+                       const InsImu_t *imu, uint32_t n_imu)
+{
+    InsSer_t s = { .b = NULL, .rb = buf, .n = 0U, .cap = n, .ok = 1U };
+    const uint32_t t_ekf = get_u32(&s);
+    const uint8_t has_t = get_u8(&s);
+    InsNom_t x;
+    ser_get(&s, &x, sizeof(x));
+    float zero[INS_N];
+    memset(zero, 0, sizeof(zero));
+    InsHz_Init(h, cfg, &x, zero);
+    h->t_ekf = t_ekf;
+    h->has_t = has_t;
+    InsEkf_t *e = &h->ekf;
+    for (int i = 0; i < INS_N; i++)
+    {
+        ser_get(&s, &e->P[i][i], (uint32_t)(INS_N - i) * sizeof(float));
+        for (int j = i + 1; j < INS_N; j++)
+            e->P[j][i] = e->P[i][j];
+    }
+    ser_get(&s, e->reject_run, sizeof(e->reject_run));
+    ser_get(&s, e->omega_m, sizeof(e->omega_m));
+    ser_get(&s, &e->p_d_gnd, sizeof(float));
+    e->has_gnd = get_u8(&s);
+    e->has_duty = get_u8(&s);
+    ser_get(&s, &e->duty, sizeof(float));
+    e->n_reset = get_u32(&s);
+
+    const uint32_t imu_n = get_u8(&s);
+    const uint32_t imu_t0 = get_u32(&s);
+    const uint32_t imu_t1 = get_u32(&s);
+    if (n_imu != imu_n || n_imu > INS_IMU_BUF)
+        return 0U;
+    if (n_imu > 0U && (imu[0].t != imu_t0 || imu[n_imu - 1U].t != imu_t1))
+        return 0U;
+    for (uint32_t i = 0; i < n_imu; i++)
+        h->imu[i] = imu[i];
+    h->imu_head = 0U;
+    h->imu_n = n_imu;
+
+    h->nq = get_u8(&s);
+    if (h->nq > INS_MEAS_Q)
+        return 0U;
+    for (uint32_t i = 0; i < h->nq; i++)
+    {
+        h->q[i].kind = get_u8(&s);
+        h->q[i].t = get_u32(&s);
+        ser_get(&s, h->q[i].z, sizeof(h->q[i].z));
+    }
+    h->baro_n = get_u8(&s);
+    if (h->baro_n >= INS_BARO_AVG_N)
+        return 0U;
+    for (uint32_t i = 0; i < h->baro_n; i++)
+    {
+        h->baro_t[i] = get_u32(&s);
+        ser_get(&s, &h->baro_p[i], sizeof(float));
+    }
+    ser_get(&s, &h->p0_baro, sizeof(float));
+    h->has_p0 = get_u8(&s);
+    h->has_origin = get_u8(&s);
+    ser_get(&s, &h->lat0, sizeof(int32_t));
+    ser_get(&s, &h->lon0, sizeof(int32_t));
+    ser_get(&s, &h->h0, sizeof(int32_t));
+    ser_get(&s, &h->k_n, sizeof(float));
+    ser_get(&s, &h->k_e, sizeof(float));
+
+    InsStat_t *st = &h->stat;
+    st->n = get_u32(&s);
+    ser_get(&s, st->sw, sizeof(st->sw));
+    ser_get(&s, st->sww, sizeof(st->sww));
+    ser_get(&s, st->sf, sizeof(st->sf));
+    ser_get(&s, st->zaru_sum, sizeof(st->zaru_sum));
+    st->zaru_n = get_u32(&s);
+    st->zaru_blocks = get_u32(&s);
+    st->stationary = get_u8(&s);
+    h->use_stat = get_u8(&s);
+    ser_get(&s, &h->stat_g, sizeof(float));
+    h->imu_overflow = get_u32(&s);
+    h->q_overflow = get_u32(&s);
+    return (uint8_t)(s.ok && s.n == n);
 }
 
 /* ============================================================

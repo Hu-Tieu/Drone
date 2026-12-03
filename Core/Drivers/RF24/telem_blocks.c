@@ -458,6 +458,21 @@ static uint8_t tb_put_ekf(TbPacker_t *p, const TbEntry_t *e)
         b.c.n_nan = (st->n_nan > 255U) ? 255U : (uint8_t)st->n_nan;
         return tb_put(p, e, &b);
     }
+    if (e->def->id == TB_GRP_EKF_CKPT)
+    {
+        TbEkfCkpt_t ck;
+        uint8_t id, idx;
+        uint16_t t01;
+        if (InsApp_CkptChunk(&id, &idx, &t01, ck.data) == 0U)
+            return 1U;
+        ck.t01 = t01;
+        ck.ck_id = id;
+        ck.ck_idx = idx;
+        if (tb_put(p, e, &ck) == 0U)
+            return 0U;
+        InsApp_CkptAck();
+        return 1U;
+    }
     if (st->state != INS_ST_RUN || InsApp_Busy())
         return 1U;
 
@@ -532,7 +547,7 @@ static uint8_t tb_put_ekf(TbPacker_t *p, const TbEntry_t *e)
 
 static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, TbLegacyBuilder_t legacy)
 {
-    if ((e->def->id >= TB_GRP_EKF_ST1) && (e->def->id <= TB_GRP_EKF_CFG))
+    if ((e->def->id >= TB_GRP_EKF_ST1) && (e->def->id <= TB_GRP_EKF_CKPT))
         return tb_put_ekf(p, e);
     if (e->def->id == TB_GRP_STAT)
     {

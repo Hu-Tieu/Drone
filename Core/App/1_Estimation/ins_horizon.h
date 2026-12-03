@@ -20,6 +20,9 @@
 #define INS_STAT_ACC_DEV      0.1f
 #define INS_ZARU_BLOCKS       2U
 
+#define INS_CKPT_VER          1U
+#define INS_CKPT_MAX          1800U
+
 typedef struct {
     uint32_t t;
     float w[3];
@@ -116,5 +119,9 @@ void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3]);
 void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m);
 void InsHz_Output(const InsHz_t *h, InsNom_t *out, uint32_t *t_out);
 float InsHz_BaroAlt(float p, float p0);
+
+uint32_t InsHz_CkptSave(const InsHz_t *h, uint8_t *buf, uint32_t cap);
+uint8_t InsHz_CkptLoad(InsHz_t *h, const InsCfg_t *cfg, const uint8_t *buf, uint32_t n,
+                       const InsImu_t *imu, uint32_t n_imu);
 
 #endif

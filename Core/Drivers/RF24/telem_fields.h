@@ -47,8 +47,9 @@ static const uint8_t TB_SIZES_45[10] = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 };
 static const uint8_t TB_SIZES_46[11] = { 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2 };
 static const uint8_t TB_SIZES_47[10] = { 2, 4, 4, 4, 2, 2, 2, 2, 2, 2 };
 static const uint8_t TB_SIZES_48[13] = { 2, 1, 1, 2, 1, 2, 2, 2, 2, 2, 2, 2, 1 };
+static const uint8_t TB_SIZES_49[4] = { 2, 1, 1, 24 };
 
-#define TB_N_GROUPS 28U
+#define TB_N_GROUPS 29U
 
 static const TbGroupDef_t TB_GROUP_DEFS[TB_N_GROUPS] = {
     { 2U, TB_KIND_PERIODIC, 0U, 0U, 14U, 29U, TB_SIZES_2 },
@@ -79,6 +80,7 @@ static const TbGroupDef_t TB_GROUP_DEFS[TB_N_GROUPS] = {
     { 46U, TB_KIND_PERIODIC, 1U, 1U, 11U, 22U, TB_SIZES_46 },
     { 47U, TB_KIND_PERIODIC, 1U, 1U, 10U, 26U, TB_SIZES_47 },
     { 48U, TB_KIND_PERIODIC, 1U, 1U, 13U, 22U, TB_SIZES_48 },
+    { 49U, TB_KIND_PERIODIC, 1U, 1U, 4U, 28U, TB_SIZES_49 },
 };
 
 #endif

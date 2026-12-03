@@ -35,6 +35,18 @@
 #define INS_EG_FLAG_QUANT        0x0001U
 #define INS_EG_FLAG_ENABLE       0x0002U
 
+#define INS_APP_CKPT_PERIOD      50000U
+#define INS_APP_CKPT_CHUNK       24U
+#define INS_APP_CKPT_HDR         29U
+#define INS_APP_CKPT_BUF         (INS_CKPT_MAX + INS_APP_CKPT_HDR + 2U)
+
+#define INS_IN_IMU               0U
+#define INS_IN_MAG               1U
+#define INS_IN_BARO              2U
+#define INS_IN_GPS               3U
+#define INS_IN_TOF               4U
+#define INS_IN_N                 5U
+
 typedef struct {
     uint8_t state;
     uint8_t flags;
@@ -50,6 +62,8 @@ typedef struct {
     uint32_t last_gps_count;
     uint32_t align_cyc;
     uint32_t n_service;
+    uint32_t t_in[INS_IN_N];
+    uint32_t n_ckpt;
 } InsAppStatus_t;
 
 void InsApp_Init(void);
@@ -69,5 +83,8 @@ const InsAppStatus_t *InsApp_Status(void);
 const InsHz_t *InsApp_Horizon(void);
 const InsCfg_t *InsApp_Cfg(void);
 uint16_t InsApp_CfgCrc(void);
+
+uint8_t InsApp_CkptChunk(uint8_t *id, uint8_t *idx, uint16_t *t01, uint8_t data[INS_APP_CKPT_CHUNK]);
+void InsApp_CkptAck(void);
 
 #endif

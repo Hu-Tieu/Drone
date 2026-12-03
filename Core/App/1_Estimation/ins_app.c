@@ -16,6 +16,14 @@ static uint16_t g_cfg_crc;
 static float g_gyro_sum[3];
 static uint32_t g_gyro_n;
 
+static uint8_t g_ck_buf[INS_APP_CKPT_BUF];
+static uint32_t g_ck_len;
+static uint32_t g_ck_off;
+static uint8_t g_ck_id;
+static uint8_t g_ck_req;
+static uint8_t g_ck_has_last;
+static uint32_t g_ck_last_t;
+
 /* ============================================================
  *                         HELPERS
  * ============================================================ */
@@ -98,6 +106,40 @@ static void start_align(void)
     g_st.align_n = 0U;
     g_st.flags &= (uint8_t)~(INS_FLAG_HAS_MAG | INS_FLAG_NAN);
     g_st.run_id++;
+    memset(g_st.t_in, 0, sizeof(g_st.t_in));
+    g_ck_len = 0U;
+    g_ck_off = 0U;
+    g_ck_has_last = 0U;
+}
+
+static void ck_take(void)
+{
+    if (g_ck_len != 0U || g_hz.busy || !g_hz.has_t)
+        return;
+    if (g_ck_has_last && (g_hz.t_ekf - g_ck_last_t) < INS_APP_CKPT_PERIOD)
+        return;
+    uint8_t *b = g_ck_buf;
+    const uint32_t n = InsHz_CkptSave(&g_hz, &b[INS_APP_CKPT_HDR], INS_CKPT_MAX);
+    if (n == 0U)
+        return;
+    const uint16_t len = (uint16_t)(INS_APP_CKPT_HDR + n + 2U);
+    b[0] = (uint8_t)(len & 0xFFU);
+    b[1] = (uint8_t)(len >> 8);
+    b[2] = INS_CKPT_VER;
+    b[3] = g_st.run_id;
+    memcpy(&b[4], &g_cfg_crc, 2U);
+    memcpy(&b[6], &g_st.use_mask, 2U);
+    b[8] = g_st.flags;
+    memcpy(&b[9], g_st.t_in, sizeof(g_st.t_in));
+    const uint16_t crc = crc_bytes(0U, b, (uint32_t)len - 2U);
+    memcpy(&b[len - 2U], &crc, 2U);
+    g_ck_len = len;
+    g_ck_off = 0U;
+    g_ck_id++;
+    g_ck_req = 0U;
+    g_ck_has_last = 1U;
+    g_ck_last_t = g_hz.t_ekf;
+    g_st.n_ckpt++;
 }
 
 static void on_upd(void *ctx, uint32_t t, const InsUpd_t *u, uint8_t n)
@@ -229,6 +271,7 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
         }
         return;
     }
+    g_st.t_in[INS_IN_IMU] = t01;
     InsHz_PushImu(&g_hz, t01, w, f, motors_off);
 }
 
@@ -236,6 +279,8 @@ uint8_t InsApp_Service(void)
 {
     if (!running())
         return 0U;
+    if (g_ck_req)
+        ck_take();
     const uint32_t c0 = Timebase_Cycles();
     const uint8_t more = InsHz_Service(&g_hz);
     const uint32_t dc = Timebase_Cycles() - c0;
@@ -282,6 +327,7 @@ void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)
             InsAlign_PushMag(&g_align, m);
         return;
     }
+    g_st.t_in[INS_IN_MAG] = t01;
     InsHz_PushMag(&g_hz, t01, m);
 }
 
@@ -289,6 +335,7 @@ void InsApp_OnBaro(float pressure_pa, uint32_t t01)
 {
     if (!use_kind(INS_BARO) || !started(t01))
         return;
+    g_st.t_in[INS_IN_BARO] = t01;
     InsHz_PushBaro(&g_hz, t01, pressure_pa);
 }
 
@@ -305,6 +352,7 @@ void InsApp_OnGps(const GPS_Data_t *g, uint32_t t01)
     const float v[3] = { (float)((double)vel_mm(g->vel_n_mm_s, qn) * 1e-3),
                          (float)((double)vel_mm(g->vel_e_mm_s, qn) * 1e-3),
                          (float)((double)vel_mm(g->vel_d_mm_s, qn) * 1e-3) };
+    g_st.t_in[INS_IN_GPS] = t01;
     InsHz_PushGps(&g_hz, t01, g->lat_e7, g->lon_e7, g->hmsl_mm, v);
 }
 
@@ -312,7 +360,40 @@ void InsApp_OnTof(int16_t distance_mm, uint8_t valid, uint32_t t01)
 {
     if (!valid || !use_kind(INS_TOF) || !started(t01))
         return;
+    g_st.t_in[INS_IN_TOF] = t01;
     InsHz_PushTof(&g_hz, t01, (float)((double)distance_mm * 1e-3));
+}
+
+/* ============================================================
+ *                       CHECKPOINT
+ * ============================================================ */
+uint8_t InsApp_CkptChunk(uint8_t *id, uint8_t *idx, uint16_t *t01, uint8_t data[INS_APP_CKPT_CHUNK])
+{
+    if (g_ck_len == 0U || g_ck_off >= g_ck_len)
+    {
+        g_ck_len = 0U;
+        g_ck_req = (uint8_t)running();
+        return 0U;
+    }
+    const uint32_t k = (g_ck_len - g_ck_off < INS_APP_CKPT_CHUNK) ? (g_ck_len - g_ck_off) : INS_APP_CKPT_CHUNK;
+    memset(data, 0, INS_APP_CKPT_CHUNK);
+    memcpy(data, &g_ck_buf[g_ck_off], k);
+    *id = g_ck_id;
+    *idx = (uint8_t)(g_ck_off / INS_APP_CKPT_CHUNK);
+    *t01 = (uint16_t)g_ck_last_t;
+    return 1U;
+}
+
+void InsApp_CkptAck(void)
+{
+    if (g_ck_len == 0U)
+        return;
+    g_ck_off += INS_APP_CKPT_CHUNK;
+    if (g_ck_off >= g_ck_len)
+    {
+        g_ck_len = 0U;
+        g_ck_off = 0U;
+    }
 }
 
 /* ============================================================
