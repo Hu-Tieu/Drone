@@ -70,6 +70,9 @@ void Calibration_ApplyAccelOffset(ControlSystem_t *sys, const float offset_m_s2[
     offset_changed = 1U;
 #endif
 
+    if (offset_changed != 0U)
+        InsApp_Restart();
+
     if ((offset_changed != 0U) || (capture_trim != 0U))
     {
         sys->reset_calib.angle_active = 0U;

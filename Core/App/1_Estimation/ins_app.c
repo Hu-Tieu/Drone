@@ -146,6 +146,11 @@ uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags)
     return 1U;
 }
 
+void InsApp_Restart(void)
+{
+    start_align();
+}
+
 /* ============================================================
  *                         INPUTS
  * ============================================================ */
