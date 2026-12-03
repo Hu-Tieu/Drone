@@ -153,6 +153,8 @@ static volatile uint8_t g_pending_mag = 0U;
 IMU_QueueStats_t imu_queue_stats;
 
 static volatile uint32_t g_last_sample_ms = 0U;
+static volatile uint8_t  g_frozen_n = 0U;
+static float             g_frozen_prev[6];
 
 static void imu_service_pending_read(void);
 
@@ -837,6 +839,22 @@ void IMU_TouchSampleTimer(void)
     g_last_sample_ms = HAL_GetTick();
 }
 
+static void imu_clear_bus_state(void)
+{
+    __disable_irq();
+    g_imu_bus_req = IMU_REQ_NONE;
+    g_imu_rx_target = NULL;
+    g_baro_rx_target = NULL;
+    g_gyro_frame_target = NULL;
+    g_gyro_frame_active = 0U;
+    g_gyro_frame_mode = 0U;
+    g_gyro_read_pending = 0U;
+    g_pending_accel = 0U;
+    g_pending_mag = 0U;
+    g_frozen_n = 0U;
+    __enable_irq();
+}
+
 DrvStatus_t IMU_BusRecover(void)
 {
     uint8_t pmu = 0U;
@@ -848,17 +866,7 @@ DrvStatus_t IMU_BusRecover(void)
     I2C_BusRecovery();
     (void)HAL_I2C_Init(hi2c3_IMU);
 
-    __disable_irq();
-    g_imu_bus_req = IMU_REQ_NONE;
-    g_imu_rx_target = NULL;
-    g_baro_rx_target = NULL;
-    g_gyro_frame_target = NULL;
-    g_gyro_frame_active = 0U;
-    g_gyro_frame_mode = 0U;
-    g_gyro_read_pending = 0U;
-    g_pending_accel = 0U;
-    g_pending_mag = 0U;
-    __enable_irq();
+    imu_clear_bus_state();
     imu_queue_stats.bus_recoveries++;
 
     st = bmx160_read(BMX160_REG_PMU_STATUS, &pmu);
@@ -867,6 +875,31 @@ DrvStatus_t IMU_BusRecover(void)
     if (st != HAL_OK)
         return Fault_FromHal(st);
     return (bmx160_pmu_ok(pmu) != 0U) ? DRV_OK : DRV_ERR_DATA;
+}
+
+DrvStatus_t IMU_RestartSensors(uint8_t which)
+{
+    DrvStatus_t st_imu = DRV_OK;
+    DrvStatus_t st_baro = DRV_OK;
+
+    HAL_NVIC_DisableIRQ(TIM6_DAC_IRQn);
+    imu_clear_bus_state();
+    if ((which & IMU_RESTART_BMX160) != 0U)
+    {
+        st_imu = IMU_InitBmx160();
+    }
+    else
+    {
+        (void)HAL_I2C_DeInit(hi2c3_IMU);
+        I2C_BusRecovery();
+        (void)HAL_I2C_Init(hi2c3_IMU);
+    }
+    if ((which & IMU_RESTART_BMP388) != 0U)
+        st_baro = IMU_InitBmp388();
+    imu_clear_bus_state();
+    g_last_sample_ms = HAL_GetTick();
+    HAL_NVIC_EnableIRQ(TIM6_DAC_IRQn);
+    return (st_imu != DRV_OK) ? st_imu : st_baro;
 }
 
 DrvStatus_t IMU_Reinitialize(IMU_Data_t *imu_data)
@@ -1076,6 +1109,23 @@ static void imu_service_pending_read(void)
         (void)Fault_Hal(FAULT_IMU_START, st, HAL_I2C_GetError(hi2c3_IMU));
 }
 
+static uint8_t imu_frozen_check(const IMU_Data_t *d)
+{
+    const float v[6] = { d->gx, d->gy, d->gz, d->ax, d->ay, d->az };
+    uint8_t same = 1U;
+    for (uint8_t k = 0U; k < 6U; k++)
+    {
+        if (v[k] != g_frozen_prev[k])
+            same = 0U;
+        g_frozen_prev[k] = v[k];
+    }
+    if (same == 0U)
+        g_frozen_n = 0U;
+    else if (g_frozen_n < 0xFFU)
+        g_frozen_n++;
+    return (uint8_t)(g_frozen_n >= IMU_FROZEN_FRAMES);
+}
+
 static void imu_finish_gyro_frame(void)
 {
     const uint8_t mode = g_gyro_frame_mode;
@@ -1098,7 +1148,8 @@ static void imu_finish_gyro_frame(void)
         g_sample_queue[head].mode = mode;
         __DMB();
         g_sample_head = next;
-        g_last_sample_ms = HAL_GetTick();
+        if (imu_frozen_check(&g_gyro_scratch) == 0U)
+            g_last_sample_ms = HAL_GetTick();
         imu_queue_stats.pushed++;
         {
             const uint8_t depth =

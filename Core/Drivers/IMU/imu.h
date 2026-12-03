@@ -266,6 +266,9 @@ typedef struct {
 extern IMU_QueueStats_t imu_queue_stats;
 
 #define BARO_STALL_MS            300U
+#define IMU_FROZEN_FRAMES        40U
+#define IMU_RESTART_BMX160       0x01U
+#define IMU_RESTART_BMP388       0x02U
 
 DrvStatus_t IMU_InitBmp388(void);
 DrvStatus_t IMU_ReadBaro(Baro_Data_t *baro);
@@ -275,4 +278,5 @@ DrvStatus_t IMU_Reinitialize(IMU_Data_t *imu_data);
 uint32_t IMU_MsSinceLastSample(void);
 void IMU_TouchSampleTimer(void);
 DrvStatus_t IMU_BusRecover(void);
+DrvStatus_t IMU_RestartSensors(uint8_t which);
 #endif

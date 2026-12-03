@@ -133,6 +133,15 @@ Chạy trong vòng chính (`app_main`), không phụ thuộc scheduler:
 
 Đây là mức "terminate": không có IMU thì không giữ được thăng bằng.
 
+**Dữ liệu đông cứng**: khi board cảm biến mất nguồn mà MCU vẫn chạy, BMX160 reset về suspend, vẫn ACK I2C nhưng trả toàn 0.
+`imu.c` coi gyro+accel giống hệt nhau 40 lượt liên tiếp (100 ms, gyro ODR 800 Hz có nhiễu) là **không có mẫu mới** → tuổi mẫu tăng → IMU_STALL như trên.
+
+**Tự khởi tạo lại (chỉ ở SAFETY)**, `IMU_RestartSensors(which)`:
+- IMU không có mẫu ≥ 100 ms → khởi tạo lại BMX160 + BMP388 mỗi 1 s (IMU_INIT detail 0x20003).
+- Baro đứng > 1 s → chỉ BMP388, giãn 1 → 2 → 4 → 8 → 16 → 32 s (detail 0x20002); mỗi lần chặn bus ~30 ms → 1 IMU_STALL + 1 IMU_GAP.
+- Kiểm 2026-12-03 (log `Visualize/DEBUG/logs/20261203_sensor_powerloss_swd.txt`): rút/cắm board 9DOF khi MCU chạy → IMU tự chạy lại ~1 s sau khi cắm.
+  **BMP388 không hồi phục** (NACK): nghi chân CSB xuống thấp lúc cắm nóng → khóa chế độ SPI tới lần cấp nguồn sau. Chỉ ngắt nguồn hẳn mới cứu → kéo CSB lên VDDIO chắc chắn.
+
 ## 6. Tầng 3c: RC failsafe (`rc_failsafe.c/h`)
 
 Receiver FS-i6X **giữ giá trị cuối** khi mất sóng, nên tay phải đặt Failsafe CH3 = −120 % (900 µs).
@@ -158,6 +167,7 @@ iBUS: chỉ lấy 12 bit thấp mỗi kênh (4 bit cao mang dữ liệu khác).
 | Pin yếu khi bay | chỉ cảnh báo (HEALTH BATT sau 2 s) |
 | GPS mất link | relink chỉ ở SAFETY |
 | nRF24 TX kẹt | reset TX FIFO |
+| Board cảm biến mất nguồn | xem §5: phát hiện đông cứng + tự khởi tạo lại ở SAFETY |
 | BMP388 ngủ sau init | đọc lại ERR/STATUS/PWR_CTRL, sai → soft reset + cấu hình lại (≤ 3 lần) |
 
 ## 8. Telemetry và lệnh PC
@@ -211,3 +221,4 @@ PC (`Visualize/telemetry_protocol.py`): `decode_packet10`, `FAULT_NAMES`, `fault
 | 4179a78 | IMU / GPS / RF trả `DrvStatus_t` |
 | dca2dc9 | ToF restart theo bước |
 | 31b1bca | `health.c/h`, nguồn 21 HEALTH, cờ P4 0x10/0x20/0x40, README này |
+| (commit này) | IMU đông cứng → IMU_STALL, `IMU_RestartSensors`, baro restart giãn dần |

@@ -60,6 +60,7 @@ _Static_assert(FAULT_N <= 32, "fault bits must fit uint32_t");
 
 #define FAULT_DET_IMU_STALL_CUT      0x80000000UL
 #define FAULT_DET_IMU_PMU            0x00010000UL
+#define FAULT_DET_IMU_RESTART        0x00020000UL
 
 #define FAULT_DET_TOF_TX_DMA         1U
 #define FAULT_DET_TOF_HIST_DMA       2U
