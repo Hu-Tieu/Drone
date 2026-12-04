@@ -14,7 +14,7 @@
 #define RC_FS_NOFRAME_MS           250U
 #define RC_FS_DESCENT_RATE         0.3f
 #define RC_FS_NOALT_THRUST_RATIO   0.9f
-#define RC_FS_LANDED_H_M           0.15f
+#define RC_FS_LANDED_H_M           0.50f
 #define RC_FS_LANDED_V_MS          0.1f
 #define RC_FS_LANDED_THRUST_RATIO  0.7f
 #define RC_FS_LANDED_MS            1000U

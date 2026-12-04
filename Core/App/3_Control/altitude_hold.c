@@ -47,7 +47,7 @@ void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
     const uint8_t stick_cut = (uint8_t)(stick <= ALT_STICK_CUT);
 
     uint8_t want = (uint8_t)((allow != 0U) && (e->valid != 0U) && (stick_cut == 0U));
-    if ((ah->engaged == 0U) && (e->h < ALT_ENGAGE_MIN_H_M))
+    if ((ah->engaged == 0U) && (e->h < ALT_ENGAGE_MIN_H_M) && (RcFailsafe_Descending() == 0U))
         want = 0U;
 
     if (want == 0U)

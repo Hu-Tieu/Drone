@@ -140,8 +140,8 @@ void RcFailsafe_Update(ControlSystem_t *sys, uint32_t now_ms)
     const AltSrc_t *e = &sys->alt_src;
     const float hover = FlightParams_HoverThrust(sys);
     const uint8_t still = (uint8_t)((e->valid != 0U) && (fabsf(e->v) < RC_FS_LANDED_V_MS) &&
-                                    ((e->h < RC_FS_LANDED_H_M) ||
-                                     (sys->signals.thrust_sp <= RC_FS_LANDED_THRUST_RATIO * hover)));
+                                    (e->h < RC_FS_LANDED_H_M) &&
+                                    (sys->signals.thrust_sp <= RC_FS_LANDED_THRUST_RATIO * hover));
     if (still == 0U)
         fs_still_ms = now_ms;
     else if ((now_ms - fs_still_ms) >= RC_FS_LANDED_MS)
