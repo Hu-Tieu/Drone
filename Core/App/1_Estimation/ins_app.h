@@ -94,7 +94,7 @@ uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags);
 void InsApp_Restart(void);
 
 void InsApp_OnGyro(const IMU_Data_t *imu);
-void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, float gyro_mean[3]);
+void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, uint8_t on_ground, float gyro_mean[3]);
 void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01);
 void InsApp_OnBaro(float pressure_pa, uint32_t t01);
 void InsApp_OnGps(const GPS_Data_t *gps, uint32_t t01);

@@ -52,6 +52,8 @@ void InsCfg_Default(InsCfg_t *c)
     c->tof_max_m = 3.0f;
     c->sig_mag_yaw = 5.0f * DEG2RAD;
     c->sig_zupt = 0.05f;
+    c->sig_zupt_gnd = 0.10f;
+    c->tof_gnd_max = 0.30f;
     c->zaru_window = 1.0f;
     c->sig_grav = 0.15f;
     c->k_grav = 2.0f;
@@ -144,6 +146,7 @@ void InsEkf_Init(InsEkf_t *e, const InsCfg_t *cfg, const InsNom_t *x0, const flo
     e->noaid = 1U;
     e->g_ref = cfg->g;
     e->fly = 0U;
+    e->gnd = 0U;
     mask_P(e);
 }
 
@@ -389,13 +392,16 @@ uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3],
         return 1U;
     }
     case INS_ZUPT:
+    {
+        const float s = (z[0] > 0.0f) ? z[0] : c->sig_zupt;
         for (int i = 0; i < 3; i++)
         {
             y[i] = -x->v[i];
             H[i][INS_IV + i] = 1.0f;
-            r[i] = c->sig_zupt * c->sig_zupt;
+            r[i] = s * s;
         }
         return 3U;
+    }
     case INS_ZARU:
         for (int i = 0; i < 3; i++)
         {
@@ -624,6 +630,14 @@ void InsEkf_ResetFor(InsEkf_t *e, uint8_t kind, const float *z)
         }
         break;
     case INS_TOF:
+        if (e->gnd && e->has_gnd)
+        {
+            x->p[2] = e->p_d_gnd - (R[2][0] * c->r_t[0] + R[2][1] * c->r_t[1] + R[2][2] * c->r_t[2]) - z[0] * R[2][2];
+            const float s = tof_sigma(c, z[0], z[1]);
+            var[0] = s * s;
+            reset_block(e, INS_IP + 2, 1, var);
+            break;
+        }
         e->p_d_gnd = x->p[2] + R[2][0] * c->r_t[0] + R[2][1] * c->r_t[1] + R[2][2] * c->r_t[2] + z[0] * R[2][2];
         e->has_gnd = 1U;
         break;
@@ -642,13 +656,16 @@ void InsEkf_ResetFor(InsEkf_t *e, uint8_t kind, const float *z)
         break;
     }
     case INS_ZUPT:
+    {
+        const float s = (z[0] > 0.0f) ? z[0] : c->sig_zupt;
         for (int i = 0; i < 3; i++)
         {
             x->v[i] = 0.0f;
-            var[i] = (2.0f * c->sig_zupt) * (2.0f * c->sig_zupt);
+            var[i] = (2.0f * s) * (2.0f * s);
         }
         reset_block(e, INS_IV, 3, var);
         break;
+    }
     case INS_GRAV:
     {
         float fb[3], roll, pitch, yaw;

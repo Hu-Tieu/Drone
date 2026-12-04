@@ -235,7 +235,8 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
         {
             float gyro_mean[3];
             InsApp_OnAccel(&sys->sensor.imu, t_imu01,
-                           (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY), gyro_mean);
+                           (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY),
+                           GroundDetector_IsOnGround(), gyro_mean);
             TelemBlocks_OnAccel(&sys->sensor.imu, t_imu01, gyro_mean);
             AttSrc_OnInsSample(&sys->att_src, &sys->state);
             Scheduler_SetFlagFromISR(FLAG_INS);

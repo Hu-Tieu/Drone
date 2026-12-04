@@ -222,7 +222,7 @@ void InsApp_OnGyro(const IMU_Data_t *imu)
     g_gyro_n++;
 }
 
-void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, float gyro_mean[3])
+void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, uint8_t on_ground, float gyro_mean[3])
 {
     const float n = (g_gyro_n > 0U) ? (float)g_gyro_n : 1.0f;
     gyro_mean[0] = g_gyro_sum[0] / n;
@@ -292,7 +292,8 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
         return;
     }
     g_st.t_in[INS_IN_IMU] = t01;
-    InsHz_PushImu(&g_hz, t01, w, f, motors_off);
+    InsHz_PushImu(&g_hz, t01, w, f,
+                  (uint8_t)((motors_off ? INS_MO_OFF : 0U) | (on_ground ? INS_MO_GND : 0U)));
 }
 
 uint8_t InsApp_Service(void)

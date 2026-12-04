@@ -79,6 +79,8 @@ typedef struct {
     float tof_max_m;
     float sig_mag_yaw;
     float sig_zupt;
+    float sig_zupt_gnd;
+    float tof_gnd_max;
     float zaru_window;
     float sig_grav;
     float k_grav;
@@ -134,6 +136,7 @@ typedef struct {
     uint8_t noaid;
     float g_ref;
     uint8_t fly;
+    uint8_t gnd;
 } InsEkf_t;
 
 void InsCfg_Default(InsCfg_t *c);

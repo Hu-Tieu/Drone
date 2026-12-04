@@ -24,6 +24,9 @@
 #define INS_CKPT_VER          2U
 #define INS_CKPT_MAX          1800U
 
+#define INS_MO_OFF            0x01U
+#define INS_MO_GND            0x02U
+
 typedef struct {
     uint32_t t;
     float w[3];
@@ -122,7 +125,7 @@ float InsAlign_FNorm(const InsAlign_t *a);
 uint8_t InsAlign_Finish(const InsAlign_t *a, const InsCfg_t *cfg, uint8_t use_mag, InsNom_t *x0, float p0_diag[INS_N]);
 
 void InsHz_Init(InsHz_t *h, const InsCfg_t *cfg, const InsNom_t *x0, const float p0_diag[INS_N]);
-void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], uint8_t motors_off);
+void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], uint8_t mo);
 uint8_t InsHz_Service(InsHz_t *h);
 void InsHz_SetStatG(InsHz_t *h, float g);
 void InsHz_PushMeas(InsHz_t *h, uint8_t kind, uint32_t t_meas, const float *z, uint8_t nz);

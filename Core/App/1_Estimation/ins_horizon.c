@@ -244,7 +244,8 @@ static void step_end(InsHz_t *h)
 static void step_begin(InsHz_t *h, const InsImu_t *s)
 {
     InsEkf_t *e = &h->ekf;
-    InsEkf_SetFly(e, (uint8_t)(s->mo == 0U));
+    InsEkf_SetFly(e, (uint8_t)((s->mo & INS_MO_OFF) == 0U));
+    e->gnd = (uint8_t)((s->mo & (INS_MO_OFF | INS_MO_GND)) != 0U);
     if (h->has_t)
     {
         int32_t dk = tdiff(s->t, h->t_ekf);
@@ -305,6 +306,13 @@ static void step_fuse_one(InsHz_t *h)
             if (m->kind == INS_TOF && !e->has_gnd)
                 gnd_init(e, m->z[0]);
             InsUpd_t u[3];
+            if (m->kind == INS_TOF && e->gnd && e->cfg->use_zupt && m->z[0] < e->cfg->tof_gnd_max)
+            {
+                const float zg[3] = { e->cfg->sig_zupt_gnd, 0.0f, 0.0f };
+                const uint8_t ng = InsEkf_Fuse(e, INS_ZUPT, zg, u);
+                if (h->on_upd != NULL && ng > 0U)
+                    h->on_upd(h->cb_ctx, h->t_cur, u, ng);
+            }
             const uint8_t n = InsEkf_Fuse(e, m->kind, m->z, u);
             if (m->kind == INS_GV && n == 3U && u[0].accepted && u[1].accepted && u[2].accepted)
             {
@@ -350,10 +358,10 @@ uint8_t InsHz_Service(InsHz_t *h)
 /* ============================================================
  *                         INPUTS
  * ============================================================ */
-void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], uint8_t motors_off)
+void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], uint8_t mo)
 {
     if (h->use_stat)
-        stat_push(h, t, w, f, motors_off);
+        stat_push(h, t, w, f, (uint8_t)(mo & INS_MO_OFF));
     if (h->ekf.cfg->use_grav)
         grav_push(h, t, f);
     if (h->imu_n >= INS_IMU_BUF)
@@ -368,7 +376,7 @@ void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], u
     }
     InsImu_t *s = &h->imu[(h->imu_head + h->imu_n) % INS_IMU_BUF];
     s->t = t;
-    s->mo = motors_off;
+    s->mo = mo;
     for (int i = 0; i < 3; i++)
     {
         s->w[i] = w[i];
