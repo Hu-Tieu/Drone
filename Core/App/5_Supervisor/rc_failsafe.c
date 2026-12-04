@@ -32,8 +32,13 @@ static uint8_t fs_armed(void)
 static void fs_hold_level(ControlSystem_t *sys)
 {
     ControlSignals_t *s = &sys->signals;
-    s->angle_sp.roll = 0.0f;
-    s->angle_sp.pitch = 0.0f;
+    s->roll_manual = 0.0f;
+    s->pitch_manual = 0.0f;
+    if (s->pos_hold_active == 0U)
+    {
+        s->angle_sp.roll = 0.0f;
+        s->angle_sp.pitch = 0.0f;
+    }
     s->rate_sp.r = 0.0f;
     s->throttle_stick = 0.5f;
     s->thrust_manual = fs_noalt_thrust;

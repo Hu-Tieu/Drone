@@ -292,6 +292,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
                       (GroundDetector_IsOnGround() == 0U) &&
                       (FlightMode_PidEnabled(sys) != 0U));
         AltHold_Update(sys, alt_hold_allow, alt_airborne);
+        PosHold_Update(sys, alt_hold_allow, alt_airborne);
     }
 
     /* ============================================================

@@ -91,6 +91,9 @@ typedef struct {
     float thrust_manual;
     float throttle_stick;
     uint8_t alt_hold_active;
+    float roll_manual;
+    float pitch_manual;
+    uint8_t pos_hold_active;
 
     MotorCommand_t motor_desired;
     MotorCommand_t u_esc;

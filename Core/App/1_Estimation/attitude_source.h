@@ -20,6 +20,10 @@ typedef struct {
     float ins[3];
     float ins_pd;
     float ins_vd;
+    float ins_pn;
+    float ins_pe;
+    float ins_vn;
+    float ins_ve;
     float gnd_pd;
     uint8_t has_gnd;
     float off[3];

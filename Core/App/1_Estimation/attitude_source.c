@@ -45,6 +45,10 @@ void AttSrc_OnInsSample(AttSrc_t *s, const DroneState_t *state)
     const InsHz_t *hz = InsApp_Horizon();
     s->ins_pd = x.p[2];
     s->ins_vd = x.v[2];
+    s->ins_pn = x.p[0];
+    s->ins_pe = x.p[1];
+    s->ins_vn = x.v[0];
+    s->ins_ve = x.v[1];
     s->gnd_pd = hz->ekf.p_d_gnd;
     s->has_gnd = hz->ekf.has_gnd;
     s->has_ins = 1U;

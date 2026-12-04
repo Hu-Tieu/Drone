@@ -26,6 +26,7 @@
 #include "3_Control/angle_controller.h"
 #include "3_Control/rate_controller.h"
 #include "3_Control/altitude_hold.h"
+#include "3_Control/position_hold.h"
 #include "3_Control/command_compose.h"
 
 #include "4_Actuation/motor_mixer.h"
@@ -92,6 +93,7 @@ struct ControlSystem_t {
     AltitudeEstimator_t alt_est;
     AltSrc_t alt_src;
     AltHold_t alt_hold;
+    PosHold_t pos_hold;
 };
 
 void FlightSystem_Init(ControlSystem_t *sys);

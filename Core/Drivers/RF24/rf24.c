@@ -608,6 +608,14 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return (ok != 0U);
         }
 
+        if (pkt.values[0] == (int16_t)RX_POS_HOLD_MAGIC)
+        {
+            const uint8_t ok = PosHold_Command((uint8_t)(pkt.values[1] != 0));
+            g_last_pid_code = (ok != 0U) ? POS_HOLD_ACK_CODE : POS_HOLD_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
         if (pkt.values[0] == (int16_t)RX_INS_CFG_MAGIC)
         {
             const SystemMode_t m = FlightMode_Get();
@@ -1146,6 +1154,39 @@ static int32_t m_to_cm_i32(float m)
     return (int32_t)cm;
 }
 
+static int16_t f32_to_i16_sat(float v)
+{
+    if (!(v == v))
+        return 0;
+    if (v > 32767.0f)  return 32767;
+    if (v < -32767.0f) return -32767;
+    return (int16_t)((v >= 0.0f) ? v + 0.5f : v - 0.5f);
+}
+
+static void build_poshold(Packet11_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    p->id = TELEM_ID_POSHOLD;
+    p->sequence = seq;
+    if (sys == NULL)
+        return;
+    const PosHold_t *h = &sys->pos_hold;
+    p->flags = PosHold_Flags(h);
+    p->why = h->why;
+    p->err_n_cm = f32_to_i16_sat((h->sp[0] - h->p[0]) * 100.0f);
+    p->err_e_cm = f32_to_i16_sat((h->sp[1] - h->p[1]) * 100.0f);
+    p->pos_n_cm = m_to_cm_i32(h->p[0]);
+    p->pos_e_cm = m_to_cm_i32(h->p[1]);
+    p->vel_n_mm_s = f32_to_i16_sat(h->v[0] * 1000.0f);
+    p->vel_e_mm_s = f32_to_i16_sat(h->v[1] * 1000.0f);
+    p->vsp_n_mm_s = f32_to_i16_sat(h->v_sp[0] * 1000.0f);
+    p->vsp_e_mm_s = f32_to_i16_sat(h->v_sp[1] * 1000.0f);
+    p->roll_sp_mrad = f32_to_i16_sat(h->roll * 1000.0f);
+    p->pitch_sp_mrad = f32_to_i16_sat(h->pitch * 1000.0f);
+    p->n_engage = h->n_engage;
+    p->n_release = h->n_release;
+    p->n_jump = h->n_jump;
+}
+
 static void build_nav(Packet6_t *p, const ControlSystem_t *sys, uint16_t seq)
 {
     p->id = TELEM_ID_NAV;
@@ -1233,6 +1274,12 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
             build_fault(&frame->slot.fault, seq);
         else
             build_config(&frame->slot.config, sys, seq);
+        break;
+    case 5U:
+        if ((seq & 0x08U) != 0U)
+            build_poshold(&frame->slot.poshold, sys, seq);
+        else
+            build_nav(&frame->slot.nav, sys, seq);
         break;
     default:  build_nav(&frame->slot.nav, sys, seq);             break;
     }
@@ -1338,6 +1385,7 @@ static uint8_t buildLegacyPacket(uint8_t packet_id, uint8_t out[32], uint16_t se
     case TELEM_ID_GPS_DEBUG: build_gps_debug((Packet7_t *)out, sys, seq); return 1U;
     case TELEM_ID_GPS_COV:   build_gps_cov((Packet8_t *)out, sys, seq);   return 1U;
     case TELEM_ID_FAULT:     build_fault((Packet10_t *)out, seq);         return 1U;
+    case TELEM_ID_POSHOLD:   build_poshold((Packet11_t *)out, sys, seq);  return 1U;
     case TELEM_ID_DBG_A:
     case TELEM_ID_DBG_B:
     case TELEM_ID_DBG_C:

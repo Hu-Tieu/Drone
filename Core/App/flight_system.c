@@ -111,6 +111,9 @@ void FlightSystem_Init(ControlSystem_t *sys)
     sig->thrust_manual = 0.0f;
     sig->throttle_stick = 0.0f;
     sig->alt_hold_active = 0U;
+    sig->roll_manual = 0.0f;
+    sig->pitch_manual = 0.0f;
+    sig->pos_hold_active = 0U;
     sig->position_sp.z = 0.0f;
     sig->velocity_sp.vz = 0.0f;
 
@@ -130,6 +133,7 @@ void FlightSystem_Init(ControlSystem_t *sys)
     sys->alt_hold.release_t = 0.0f;
     sys->alt_hold.thrust_release = 0.0f;
     sys->alt_hold.stick_center = ALT_STICK_CENTER;
+    PosHold_Reset(&sys->pos_hold);
 
     /* ============================================================
      *                       Motor commands

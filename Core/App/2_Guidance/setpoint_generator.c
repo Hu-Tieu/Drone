@@ -46,8 +46,13 @@ void Setpoint_FromReceiver(DroneSensor_t *sensor, ControlSignals_t *signals, Sys
         if (signals->alt_hold_active == 0U)
             signals->thrust_sp = signals->thrust_manual;
         const float max_tilt = FlightParams_Get()->max_tilt_rad;
-        signals->angle_sp.roll = (sensor->ibus.channel[0]-0.5f) * 2.0f * max_tilt;
-        signals->angle_sp.pitch = -(sensor->ibus.channel[1]-0.5f) * 2.0f * max_tilt;
+        signals->roll_manual = (sensor->ibus.channel[0]-0.5f) * 2.0f * max_tilt;
+        signals->pitch_manual = -(sensor->ibus.channel[1]-0.5f) * 2.0f * max_tilt;
+        if (signals->pos_hold_active == 0U)
+        {
+            signals->angle_sp.roll = signals->roll_manual;
+            signals->angle_sp.pitch = signals->pitch_manual;
+        }
         signals->rate_sp.r = (sensor->ibus.channel[3]-0.5f) * 2 * M_PI/2;
     }
 }
