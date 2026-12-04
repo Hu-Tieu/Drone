@@ -552,7 +552,7 @@ static uint8_t tb_put_ekf(TbPacker_t *p, const TbEntry_t *e)
     return tb_put(p, e, &b);
 }
 
-static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, TbLegacyBuilder_t legacy)
+static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e)
 {
     if ((e->def->id >= TB_GRP_EKF_ST1) && (e->def->id <= TB_GRP_EKF_CKPT))
         return tb_put_ekf(p, e);
@@ -577,17 +577,10 @@ static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, 
         s.tv_n_vars = (uint8_t)TelemVars_Count();
         return tb_put(p, e, &s);
     }
-    if (legacy == NULL)
-        return 1U;
-    uint8_t tmp[32];
-    memset(tmp, 0, sizeof(tmp));
-    if (legacy(e->def->id, tmp, seq) == 0U)
-        return 1U;
-    return tb_put(p, e, &tmp[3]);
+    return 1U;
 }
 
-void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,
-                      const ControlSystem_t *sys, TbLegacyBuilder_t legacy)
+void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq, const ControlSystem_t *sys)
 {
     TbPacker_t p = { .c = out, .used = { 0U, 0U } };
     for (uint8_t k = 0U; k < TB_CONTAINERS; k++)
@@ -638,7 +631,7 @@ void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,
                 e->counter = 0U;
                 e->pending = 1U;
             }
-            if ((e->pending != 0U) && (tb_put_periodic(&p, e, seq, legacy) != 0U))
+            if ((e->pending != 0U) && (tb_put_periodic(&p, e) != 0U))
                 e->pending = 0U;
         }
     }

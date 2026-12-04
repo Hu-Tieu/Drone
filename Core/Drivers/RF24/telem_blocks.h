@@ -244,8 +244,6 @@ _Static_assert(sizeof(TbEkfOut_t) == 26, "TbEkfOut size");
 _Static_assert(sizeof(TbEkfCfg_t) == 22, "TbEkfCfg size");
 _Static_assert(sizeof(TbEkfCkpt_t) == 28, "TbEkfCkpt size");
 
-typedef uint8_t (*TbLegacyBuilder_t)(uint8_t packet_id, uint8_t out[32], uint16_t seq);
-
 /* ============================================================
  *                           API
  * ============================================================ */
@@ -262,7 +260,6 @@ void TelemBlocks_OnGps(const GPS_Data_t *gps, uint32_t t01);
 void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01, const TofQuality_t *q);
 void TelemBlocks_OnInsUpd(uint32_t t01, const InsUpd_t *upd, uint8_t n, const uint16_t *reject_run);
 
-void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,
-                      const ControlSystem_t *sys, TbLegacyBuilder_t legacy);
+void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq, const ControlSystem_t *sys);
 
 #endif

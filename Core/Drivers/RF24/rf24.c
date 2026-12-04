@@ -1414,43 +1414,11 @@ typedef struct __attribute__((packed))
 
 _Static_assert(sizeof(BlockFrame96_t) == 96, "Block frame size error");
 
-static uint8_t buildLegacyPacket(uint8_t packet_id, uint8_t out[32], uint16_t seq)
-{
-    const ControlSystem_t *sys = g_rf24_sys;
-    switch (packet_id)
-    {
-    case TELEM_ID_CONTROL:   build_control((Packet2_t *)out, sys, seq);   return 1U;
-    case TELEM_ID_GPS:       build_gps((Packet3_t *)out, sys, seq);       return 1U;
-    case TELEM_ID_DEBUG:     build_debug((Packet4_t *)out, sys, seq);     return 1U;
-    case TELEM_ID_CONFIG:    build_config((Packet5_t *)out, sys, seq);    return 1U;
-    case TELEM_ID_NAV:       build_nav((Packet6_t *)out, sys, seq);       return 1U;
-    case TELEM_ID_GPS_DEBUG: build_gps_debug((Packet7_t *)out, sys, seq); return 1U;
-    case TELEM_ID_GPS_COV:   build_gps_cov((Packet8_t *)out, sys, seq);   return 1U;
-    case TELEM_ID_FAULT:     build_fault((Packet10_t *)out, seq);         return 1U;
-    case TELEM_ID_POSHOLD:   build_poshold((Packet11_t *)out, sys, seq);  return 1U;
-    case TELEM_ID_STATUS:    build_status((Packet12_t *)out, sys, seq);   return 1U;
-    case TELEM_ID_DBG_A:
-    case TELEM_ID_DBG_B:
-    case TELEM_ID_DBG_C:
-    {
-        DebugFrame96_t dbg;
-        buildDebugFrame(&dbg, seq);
-        const uint8_t *src = (packet_id == TELEM_ID_DBG_A) ? (const uint8_t *)&dbg.a :
-                             (packet_id == TELEM_ID_DBG_B) ? (const uint8_t *)&dbg.b :
-                                                             (const uint8_t *)&dbg.c;
-        memcpy(out, src, 32U);
-        return 1U;
-    }
-    default:
-        return 0U;
-    }
-}
-
 static void buildBlockFrame(BlockFrame96_t *frame, uint16_t seq)
 {
     memset(&frame->p1, 0, sizeof(frame->p1));
     build_state(&frame->p1, g_rf24_sys, seq);
-    TelemBlocks_Pack(frame->c, seq, g_rf24_sys, buildLegacyPacket);
+    TelemBlocks_Pack(frame->c, seq, g_rf24_sys);
 }
 
 DrvStatus_t NRF24_Send(void)
