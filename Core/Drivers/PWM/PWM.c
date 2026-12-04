@@ -38,6 +38,28 @@ static void PWM_All_Min(void)
 }
 
 /* ============================================================
+ *                         EARLY SAFE
+ * ============================================================ */
+static void pin_out_low(GPIO_TypeDef *port, uint32_t pin)
+{
+    const uint32_t s2 = pin * 2U;
+    port->BSRR = (1UL << (pin + 16U));
+    port->OTYPER &= ~(1UL << pin);
+    port->PUPDR = (port->PUPDR & ~(3UL << s2)) | (2UL << s2);
+    port->MODER = (port->MODER & ~(3UL << s2)) | (1UL << s2);
+}
+
+void PWM_EarlySafe(void)
+{
+    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_GPIOBEN;
+    (void)RCC->AHB1ENR;
+    pin_out_low(GPIOA, 15U);
+    pin_out_low(GPIOB, 9U);
+    pin_out_low(GPIOB, 10U);
+    pin_out_low(GPIOB, 2U);
+}
+
+/* ============================================================
  *                            INIT
  * ============================================================ */
 void PWM_Init(void)

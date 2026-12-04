@@ -116,6 +116,7 @@ static void reset_sensor_and_control_state(void)
  * ============================================================ */
 void App_PreInit(void)
 {
+  PWM_EarlySafe();
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CYCCNT = 0U;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
