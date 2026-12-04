@@ -23,6 +23,7 @@ typedef struct
 #define TOF_STATUS_NO_TARGET    255U
 #define TOF_GATE_SIG_MM         10.0f
 #define TOF_GATE_SIG_REL        0.03f
+#define TOF_GATE_SIGNAL_D2      1.5f
 
 DrvStatus_t TOF_Init(void);
 DrvStatus_t TOF_Reinitialize(void);

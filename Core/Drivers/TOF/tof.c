@@ -46,9 +46,12 @@ static void tof_set_quality(int8_t j, uint8_t num_targets)
     tof_quality.status = (st > 254U) ? 254U : (uint8_t)st;
 }
 
-static uint8_t tof_sigma_ok(uint8_t j, uint32_t dist)
+static uint8_t tof_target_ok(uint8_t j, uint32_t dist)
 {
-    return (uint8_t)(Result.ZoneResult[0].Sigma[j] <= TOF_GATE_SIG_MM + TOF_GATE_SIG_REL * (float)dist);
+    const float d_m = (float)dist * 1e-3f;
+    if (!(Result.ZoneResult[0].Sigma[j] <= TOF_GATE_SIG_MM + TOF_GATE_SIG_REL * (float)dist))
+        return 0U;
+    return (uint8_t)(Result.ZoneResult[0].Signal[j] * d_m * d_m >= TOF_GATE_SIGNAL_D2);
 }
 
 void TOF_GetQuality(TofQuality_t *q)
@@ -84,7 +87,7 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
             any_signal = Result.ZoneResult[0].Signal[j];
         }
 
-        if (((status == 0U) || (status == 6U) || (status == 11U)) && tof_sigma_ok(j, dist)) {
+        if (((status == 0U) || (status == 6U) || (status == 11U)) && tof_target_ok(j, dist)) {
             const float signal = Result.ZoneResult[0].Signal[j];
             if ((best < 0) || (signal > best_signal)) {
                 best = (int8_t)j;
