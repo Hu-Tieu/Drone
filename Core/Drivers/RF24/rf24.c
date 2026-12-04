@@ -11,8 +11,10 @@
 #include "5_Supervisor/arm_check.h"
 #include "5_Supervisor/health.h"
 #include "telem_blocks.h"
+#include "telem_vars.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include "1_Estimation/ins_app.h"
+#include "Receiver/receiver.h"
 #include <string.h>
 #include <stddef.h>
 #include <math.h>
@@ -626,6 +628,16 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
             return (ok != 0U);
         }
 
+        if (pkt.values[0] == (int16_t)RX_TELEM_VARS_MAGIC)
+        {
+            int16_t vals[18];
+            memcpy(vals, (const uint8_t *)&pkt + offsetof(RxResetSensors_t, values), sizeof(vals));
+            const uint8_t ok = TelemVars_Command(vals, (uint8_t)(sizeof(vals) / sizeof(vals[0])));
+            g_last_pid_code = (ok != 0U) ? TELEM_VARS_ACK_CODE : TELEM_VARS_REJECT_ACK_CODE;
+            g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
+            return (ok != 0U);
+        }
+
         if (pkt.values[0] == (int16_t)RX_TELEM_CFG_MAGIC)
         {
             const uint16_t fn = (uint16_t)pkt.values[2];
@@ -1161,6 +1173,33 @@ static int16_t f32_to_i16_sat(float v)
     return (int16_t)((v >= 0.0f) ? v + 0.5f : v - 0.5f);
 }
 
+static void build_status(Packet12_t *p, const ControlSystem_t *sys, uint16_t seq)
+{
+    const InsAppStatus_t *st = InsApp_Status();
+    const RcSwitches_t *sw = Receiver_Switches();
+    const uint32_t cyc_us = SystemCoreClock / 1000000U;
+    p->id = TELEM_ID_STATUS;
+    p->sequence = seq;
+    p->ekf_state = st->state;
+    p->ekf_flags = st->flags;
+    p->ekf_nav = (uint8_t)((st->nav_gps ? 0x01U : 0U) | (st->nav_fallback ? 0x02U : 0U));
+    p->ekf_run_id = st->run_id;
+    p->ekf_n_nan = u32_to_u16_sat(st->n_nan);
+    p->ekf_align_n = u32_to_u16_sat(st->align_n);
+    p->ekf_align_ds = ((st->state == INS_ST_ALIGN) && (st->align_n != 0U)) ?
+                      u32_to_u16_sat((TelemBlocks_Tick01() - st->t_align0) / 1000U) : 0U;
+    p->ekf_n_fallback = u32_to_u16_sat(st->n_fallback);
+    p->ekf_cpu_max_us = u32_to_u16_sat(st->cpu_max_cyc / cyc_us);
+    p->ekf_cfg_crc = InsApp_CfgCrc();
+    p->att_src = sys->att_src.src;
+    p->att_n_switch = u32_to_u16_sat(sys->att_src.n_switch);
+    p->rc_sw = (uint8_t)((sw->swa & 1U) | ((sw->swb & 1U) << 1) | ((sw->swc & 3U) << 2) | ((sw->swd & 1U) << 4));
+    p->arm_mask = ArmCheck_Mask();
+    p->health = Health_Get();
+    p->gps_ok = sys->gps_nav.gps_ok;
+    p->tv_def_crc = TelemVars_DefCrc();
+}
+
 static void build_poshold(Packet11_t *p, const ControlSystem_t *sys, uint16_t seq)
 {
     p->id = TELEM_ID_POSHOLD;
@@ -1265,7 +1304,12 @@ static void buildTelemetryFrame(TelemetryFrame96_t *frame, uint16_t seq)
     case 0U:
     case 4U:  build_gps(&frame->slot.gps, sys, seq);             break;
     case 3U:  build_gps_debug(&frame->slot.gps_debug, sys, seq); break;
-    case 7U:  build_gps_cov(&frame->slot.gps_cov, sys, seq);     break;
+    case 7U:
+        if ((seq & 0x08U) != 0U)
+            build_status(&frame->slot.status, sys, seq);
+        else
+            build_gps_cov(&frame->slot.gps_cov, sys, seq);
+        break;
     case 2U:  build_debug(&frame->slot.debug, sys, seq);         break;
     case 6U:
         if ((seq & 0x08U) != 0U)
@@ -1384,6 +1428,7 @@ static uint8_t buildLegacyPacket(uint8_t packet_id, uint8_t out[32], uint16_t se
     case TELEM_ID_GPS_COV:   build_gps_cov((Packet8_t *)out, sys, seq);   return 1U;
     case TELEM_ID_FAULT:     build_fault((Packet10_t *)out, seq);         return 1U;
     case TELEM_ID_POSHOLD:   build_poshold((Packet11_t *)out, sys, seq);  return 1U;
+    case TELEM_ID_STATUS:    build_status((Packet12_t *)out, sys, seq);   return 1U;
     case TELEM_ID_DBG_A:
     case TELEM_ID_DBG_B:
     case TELEM_ID_DBG_C:

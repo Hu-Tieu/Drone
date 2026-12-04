@@ -1,4 +1,5 @@
 #include "telem_blocks.h"
+#include "telem_vars.h"
 #include "rf24.h"
 #include "main.h"
 #include "1_Estimation/sensor_prefilter.h"
@@ -570,6 +571,10 @@ static uint8_t tb_put_periodic(TbPacker_t *p, const TbEntry_t *e, uint16_t seq, 
         s.cfg_crc = g_cfg_crc;
         s.filter_bypass = Prefilter_GetBypass();
         s.imu_gap = tb_u16(Scheduler_GetImuGapCount());
+        s.tv_def_crc = TelemVars_DefCrc();
+        s.tv_cfg_crc = TelemVars_CfgCrc();
+        s.tv_deferred = TelemVars_Deferred();
+        s.tv_n_vars = (uint8_t)TelemVars_Count();
         return tb_put(p, e, &s);
     }
     if (legacy == NULL)
@@ -637,4 +642,9 @@ void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,
                 e->pending = 0U;
         }
     }
+
+    uint8_t *data[TB_CONTAINERS];
+    for (uint8_t k = 0U; k < TB_CONTAINERS; k++)
+        data[k] = out[k].data;
+    TelemVars_Pack(data, p.used, TB_CONTAINERS, TB_PAYLOAD_BYTES, TelemBlocks_Tick01());
 }

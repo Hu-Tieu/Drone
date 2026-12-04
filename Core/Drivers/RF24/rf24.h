@@ -221,6 +221,10 @@ typedef struct __attribute__((packed))
 #define INS_CFG_ACK_CODE         25U
 #define INS_CFG_REJECT_ACK_CODE  26U
 
+#define RX_TELEM_VARS_MAGIC      0x5654U
+#define TELEM_VARS_ACK_CODE      29U
+#define TELEM_VARS_REJECT_ACK_CODE 30U
+
 #define RX_POS_HOLD_MAGIC        0x5048U
 #define POS_HOLD_ACK_CODE        27U
 #define POS_HOLD_REJECT_ACK_CODE 28U
@@ -266,6 +270,7 @@ typedef struct
 #define TELEM_ID_GPS_COV  8U
 #define TELEM_ID_FAULT    10U
 #define TELEM_ID_POSHOLD  11U
+#define TELEM_ID_STATUS   12U
 #define TELEM_ID_DBG_A    17U
 #define TELEM_ID_DBG_B    18U
 #define TELEM_ID_DBG_C    19U
@@ -593,6 +598,33 @@ typedef struct __attribute__((packed))
 } Packet11_t;
 
 /* ============================================================
+ *  PACKET 12 - STATUS EKF19 / NGUON TU THE / RC (slot 7 voi P8)
+ * ============================================================ */
+typedef struct __attribute__((packed))
+{
+    uint8_t  id;
+    uint16_t sequence;
+    uint8_t  ekf_state;
+    uint8_t  ekf_flags;
+    uint8_t  ekf_nav;
+    uint8_t  ekf_run_id;
+    uint16_t ekf_n_nan;
+    uint16_t ekf_align_n;
+    uint16_t ekf_align_ds;
+    uint16_t ekf_n_fallback;
+    uint16_t ekf_cpu_max_us;
+    uint16_t ekf_cfg_crc;
+    uint8_t  att_src;
+    uint16_t att_n_switch;
+    uint8_t  rc_sw;
+    uint8_t  arm_mask;
+    uint8_t  health;
+    uint8_t  gps_ok;
+    uint16_t tv_def_crc;
+    uint8_t  reserved[4];
+} Packet12_t;
+
+/* ============================================================
  *          DEBUG MODE - DBG A/B/C (32 BYTE, moi burst)
  * ============================================================ */
 
@@ -668,6 +700,7 @@ typedef union
     Packet8_t gps_cov;
     Packet10_t fault;
     Packet11_t poshold;
+    Packet12_t status;
 } TelemetrySlot_t;
 
 typedef struct __attribute__((packed))
@@ -685,6 +718,7 @@ _Static_assert(sizeof(Packet1_t) == 32, "Packet1 size error");
 _Static_assert(sizeof(Packet2_t) == 32, "Packet2 size error");
 _Static_assert(sizeof(Packet10_t) == 32, "Packet10 size error");
 _Static_assert(sizeof(Packet11_t) == 32, "Packet11 size error");
+_Static_assert(sizeof(Packet12_t) == 32, "Packet12 size error");
 _Static_assert(sizeof(Packet3_t) == 32, "Packet3 size error");
 _Static_assert(sizeof(Packet4_t) == 32, "Packet4 size error");
 _Static_assert(sizeof(Packet5_t) == 32, "Packet5 size error");

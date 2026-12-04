@@ -125,6 +125,10 @@ typedef struct __attribute__((packed))
     uint16_t cfg_crc;
     uint8_t  filter_bypass;
     uint16_t imu_gap;
+    uint16_t tv_def_crc;
+    uint16_t tv_cfg_crc;
+    uint16_t tv_deferred;
+    uint8_t  tv_n_vars;
 } TbStat_t;
 
 typedef struct __attribute__((packed))
@@ -227,7 +231,7 @@ _Static_assert(sizeof(TbBaro_t) == 8, "TbBaro size");
 _Static_assert(sizeof(TbGpsPos_t) == 19, "TbGpsPos size");
 _Static_assert(sizeof(TbGpsVel_t) == 19, "TbGpsVel size");
 _Static_assert(sizeof(TbTof_t) == 14, "TbTof size");
-_Static_assert(sizeof(TbStat_t) == 19, "TbStat size");
+_Static_assert(sizeof(TbStat_t) == 26, "TbStat size");
 _Static_assert(sizeof(TbContainer_t) == 32, "TbContainer size");
 _Static_assert(sizeof(TbEkfInnov_t) == 14, "TbEkfInnov size");
 _Static_assert(sizeof(TbEkfSt1_t) == 27, "TbEkfSt1 size");
