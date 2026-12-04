@@ -355,13 +355,18 @@ void TelemBlocks_OnGps(const GPS_Data_t *g, uint32_t t01_now)
     }
 }
 
-void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01)
+void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01, const TofQuality_t *q)
 {
     if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_TOF)) == 0U))
         return;
     g_tof.t01 = (uint16_t)t01;
     g_tof.distance_mm = distance_mm;
     g_tof.sample_seq = sample_seq;
+    g_tof.sigma_x10 = q->sigma_x10;
+    g_tof.signal_x10 = q->signal_x10;
+    g_tof.ambient_x100 = q->ambient_x100;
+    g_tof.status = q->status;
+    g_tof.n_targets = q->n_targets;
     tb_mark(TB_GRP_TOF);
 }
 

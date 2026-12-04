@@ -103,6 +103,7 @@ typedef struct
   uint32_t Status[RANGING_SENSOR_NB_TARGET_PER_ZONE];    /*!< OK: 0, NOK: !0 */
   float_t Ambient[RANGING_SENSOR_NB_TARGET_PER_ZONE];    /*!< kcps / spad */
   float_t Signal[RANGING_SENSOR_NB_TARGET_PER_ZONE];     /*!< kcps / spad */
+  float_t Sigma[RANGING_SENSOR_NB_TARGET_PER_ZONE];      /*!< millimeter */
 } RANGING_SENSOR_ZoneResult_t;
 
 typedef struct

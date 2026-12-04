@@ -783,6 +783,7 @@ static int32_t vl53l3cx_get_result(VL53L3CX_Object_t *pObj, VL53L3CX_Result_t *p
           pResult->ZoneResult[i].Signal[j] = 0.0f;
         }
 
+        pResult->ZoneResult[i].Sigma[j] = (float_t)data.RangeData[j].SigmaMilliMeter / 65536.0f;
         pResult->ZoneResult[i].Status[j] = data.RangeData[j].RangeStatus;
       }
     }

@@ -122,6 +122,7 @@ typedef struct
   uint32_t Status[VL53L3CX_NB_TARGET_PER_ZONE];   /*!< 0: OK, 1: NOK */
   float_t Ambient[VL53L3CX_NB_TARGET_PER_ZONE];   /*!< kcps / spad */
   float_t Signal[VL53L3CX_NB_TARGET_PER_ZONE];    /*!< kcps / spad */
+  float_t Sigma[VL53L3CX_NB_TARGET_PER_ZONE];     /*!< millimeter */
 } VL53L3CX_TargetResult_t;
 
 typedef struct

@@ -44,6 +44,7 @@ void InsCfg_Default(InsCfg_t *c)
     c->sig_tof = 0.0f;
     c->tof_sig_min = 0.01f;
     c->tof_sig_rel = 0.03f;
+    c->tof_sig_k = 2.0f;
     c->tof_max_tilt_cos = 0.9396926f;
     c->tof_min_m = 0.05f;
     c->tof_max_m = 3.0f;
@@ -273,11 +274,11 @@ void InsEkf_AddGapNoise(InsEkf_t *e, float dt)
 /* ============================================================
  *                     MEASUREMENT MODELS
  * ============================================================ */
-static float tof_sigma(const InsCfg_t *c, float r)
+static float tof_sigma(const InsCfg_t *c, float r, float sd)
 {
     if (c->sig_tof > 0.0f)
         return c->sig_tof;
-    const float s = c->tof_sig_rel * r;
+    const float s = (sd > 0.0f) ? c->tof_sig_k * sd : c->tof_sig_rel * r;
     return (s > c->tof_sig_min) ? s : c->tof_sig_min;
 }
 
@@ -358,7 +359,7 @@ uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3],
         H[0][INS_IP + 2] = -1.0f / D;
         for (int j = 0; j < 3; j++)
             H[0][INS_IA + j] = (dN[j] * D - N * dD[j]) / (D * D);
-        const float s = tof_sigma(c, rng);
+        const float s = tof_sigma(c, rng, z[1]);
         r[0] = s * s;
         return 1U;
     }

@@ -72,6 +72,7 @@ typedef struct {
     float sig_tof;
     float tof_sig_min;
     float tof_sig_rel;
+    float tof_sig_k;
     float tof_max_tilt_cos;
     float tof_min_m;
     float tof_max_m;

@@ -442,9 +442,10 @@ void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3])
     InsHz_PushMeas(h, INS_MAG, t, m, 3U);
 }
 
-void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m)
+void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m, float sig_m)
 {
-    InsHz_PushMeas(h, INS_TOF, t, &dist_m, 1U);
+    const float z[2] = { dist_m, sig_m };
+    InsHz_PushMeas(h, INS_TOF, t, z, 2U);
 }
 
 /* ============================================================

@@ -16,6 +16,46 @@ volatile uint16_t tof_sample_sequence = 0U;
 
 RANGING_SENSOR_ProfileConfig_t Profile;
 RANGING_SENSOR_Result_t Result;
+static TofQuality_t tof_quality = { 0U, 0U, 0U, TOF_STATUS_NO_TARGET, 0U };
+
+_Static_assert(sizeof(RANGING_SENSOR_Result_t) == sizeof(VL53L3CX_Result_t), "ToF result layout");
+
+static uint16_t tof_u16(float v, float scale)
+{
+    const float x = v * scale;
+    if (!(x > 0.0f))
+        return 0U;
+    return (x >= 65535.0f) ? 65535U : (uint16_t)(x + 0.5f);
+}
+
+static void tof_set_quality(int8_t j, uint8_t num_targets)
+{
+    tof_quality.n_targets = num_targets;
+    if (j < 0)
+    {
+        tof_quality.sigma_x10 = 0U;
+        tof_quality.signal_x10 = 0U;
+        tof_quality.ambient_x100 = 0U;
+        tof_quality.status = TOF_STATUS_NO_TARGET;
+        return;
+    }
+    tof_quality.sigma_x10 = tof_u16(Result.ZoneResult[0].Sigma[j], 10.0f);
+    tof_quality.signal_x10 = tof_u16(Result.ZoneResult[0].Signal[j], 10.0f);
+    tof_quality.ambient_x100 = tof_u16(Result.ZoneResult[0].Ambient[j], 100.0f);
+    const uint32_t st = Result.ZoneResult[0].Status[j];
+    tof_quality.status = (st > 254U) ? 254U : (uint8_t)st;
+}
+
+static uint8_t tof_sigma_ok(uint8_t j, uint32_t dist)
+{
+    return (uint8_t)(Result.ZoneResult[0].Sigma[j] <= TOF_GATE_SIG_MM + TOF_GATE_SIG_REL * (float)dist);
+}
+
+void TOF_GetQuality(TofQuality_t *q)
+{
+    if (q != NULL)
+        *q = tof_quality;
+}
 
 static uint8_t TOF_UpdateDistanceFromResult(long *distance)
 {
@@ -23,6 +63,8 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
     uint8_t num_targets = (uint8_t)Result.ZoneResult[0].NumberOfTargets;
     int8_t best = -1;
     float best_signal = -1.0f;
+    int8_t any = -1;
+    float any_signal = -1.0f;
 
     if (num_targets > RANGING_SENSOR_NB_TARGET_PER_ZONE)
     {
@@ -37,7 +79,12 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
             continue;
         }
 
-        if ((status == 0U) || (status == 6U) || (status == 11U)) {
+        if ((any < 0) || (Result.ZoneResult[0].Signal[j] > any_signal)) {
+            any = (int8_t)j;
+            any_signal = Result.ZoneResult[0].Signal[j];
+        }
+
+        if (((status == 0U) || (status == 6U) || (status == 11U)) && tof_sigma_ok(j, dist)) {
             const float signal = Result.ZoneResult[0].Signal[j];
             if ((best < 0) || (signal > best_signal)) {
                 best = (int8_t)j;
@@ -47,8 +94,10 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
     }
 
     if (best < 0) {
+        tof_set_quality(any, num_targets);
         return 0U;
     }
+    tof_set_quality(best, num_targets);
 
     tof_last_distance_mm = (long)Result.ZoneResult[0].Distance[best];
     if (distance != NULL)

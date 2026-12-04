@@ -376,8 +376,10 @@ static void handle_tof(SchedulerContext_t *ctx) {
         (sample_valid != 0U ? 0x8000U : 0U));
     sys->sensor.distance = tof_last_distance_mm;
     const uint32_t t_tof01 = TelemBlocks_Tick01();
-    TelemBlocks_OnTof((int16_t)tof_last_distance_mm, tof_sample_sequence, t_tof01);
-    InsApp_OnTof((int16_t)tof_last_distance_mm, sample_valid, t_tof01);
+    TofQuality_t tof_q;
+    TOF_GetQuality(&tof_q);
+    TelemBlocks_OnTof((int16_t)tof_last_distance_mm, tof_sample_sequence, t_tof01, &tof_q);
+    InsApp_OnTof((int16_t)tof_last_distance_mm, tof_q.sigma_x10, sample_valid, t_tof01);
 }
 
 static void handle_lower(SchedulerContext_t *ctx) {

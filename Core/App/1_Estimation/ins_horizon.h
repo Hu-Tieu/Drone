@@ -129,7 +129,7 @@ void InsHz_SetOrigin(InsHz_t *h, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm
 void InsHz_PushGps(InsHz_t *h, uint32_t t_rx, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm, const float vel[3]);
 void InsHz_PushBaro(InsHz_t *h, uint32_t t, float pressure_pa);
 void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3]);
-void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m);
+void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m, float sig_m);
 void InsHz_Output(const InsHz_t *h, InsNom_t *out, uint32_t *t_out);
 float InsHz_BaroAlt(float p, float p0);
 

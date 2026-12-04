@@ -81,7 +81,7 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
 void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01);
 void InsApp_OnBaro(float pressure_pa, uint32_t t01);
 void InsApp_OnGps(const GPS_Data_t *gps, uint32_t t01);
-void InsApp_OnTof(int16_t distance_mm, uint8_t valid, uint32_t t01);
+void InsApp_OnTof(int16_t distance_mm, uint16_t sigma_x10, uint8_t valid, uint32_t t01);
 uint8_t InsApp_Service(void);
 uint8_t InsApp_Busy(void);
 void InsApp_SetCtrlActive(uint8_t on);

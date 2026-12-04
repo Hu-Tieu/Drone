@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "flight_system.h"
 #include "telem_fields.h"
+#include "TOF/tof.h"
 #include "1_Estimation/ins_ekf.h"
 #include "1_Estimation/ins_app.h"
 
@@ -103,6 +104,11 @@ typedef struct __attribute__((packed))
     uint16_t t01;
     int16_t  distance_mm;
     uint16_t sample_seq;
+    uint16_t sigma_x10;
+    uint16_t signal_x10;
+    uint16_t ambient_x100;
+    uint8_t  status;
+    uint8_t  n_targets;
 } TbTof_t;
 
 typedef struct __attribute__((packed))
@@ -220,7 +226,7 @@ _Static_assert(sizeof(TbMag_t) == 16, "TbMag size");
 _Static_assert(sizeof(TbBaro_t) == 8, "TbBaro size");
 _Static_assert(sizeof(TbGpsPos_t) == 19, "TbGpsPos size");
 _Static_assert(sizeof(TbGpsVel_t) == 19, "TbGpsVel size");
-_Static_assert(sizeof(TbTof_t) == 6, "TbTof size");
+_Static_assert(sizeof(TbTof_t) == 14, "TbTof size");
 _Static_assert(sizeof(TbStat_t) == 19, "TbStat size");
 _Static_assert(sizeof(TbContainer_t) == 32, "TbContainer size");
 _Static_assert(sizeof(TbEkfInnov_t) == 14, "TbEkfInnov size");
@@ -249,7 +255,7 @@ void TelemBlocks_OnAccel(const IMU_Data_t *imu, uint32_t t01, const float gyro_m
 void TelemBlocks_OnMag(const IMU_Data_t *imu, uint32_t t01);
 void TelemBlocks_OnBaro(const Baro_Data_t *baro, uint32_t t01);
 void TelemBlocks_OnGps(const GPS_Data_t *gps, uint32_t t01);
-void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01);
+void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01, const TofQuality_t *q);
 void TelemBlocks_OnInsUpd(uint32_t t01, const InsUpd_t *upd, uint8_t n, const uint16_t *reject_run);
 
 void TelemBlocks_Pack(TbContainer_t out[TB_CONTAINERS], uint16_t seq,

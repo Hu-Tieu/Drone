@@ -379,12 +379,12 @@ void InsApp_OnGps(const GPS_Data_t *g, uint32_t t01)
     InsHz_PushGps(&g_hz, t01, g->lat_e7, g->lon_e7, g->hmsl_mm, v);
 }
 
-void InsApp_OnTof(int16_t distance_mm, uint8_t valid, uint32_t t01)
+void InsApp_OnTof(int16_t distance_mm, uint16_t sigma_x10, uint8_t valid, uint32_t t01)
 {
     if (!valid || !use_kind(INS_TOF) || !started(t01))
         return;
     g_st.t_in[INS_IN_TOF] = t01;
-    InsHz_PushTof(&g_hz, t01, (float)((double)distance_mm * 1e-3));
+    InsHz_PushTof(&g_hz, t01, (float)((double)distance_mm * 1e-3), (float)((double)sigma_x10 * 1e-4));
 }
 
 /* ============================================================
