@@ -38,7 +38,7 @@ void InsCfg_Default(InsCfg_t *c)
     c->gm_tau_gps[0] = 100.0f; c->gm_tau_gps[1] = 70.0f; c->gm_tau_gps[2] = 96.0f;
     c->rw_bbaro = 0.045f;
 
-    c->sig_gv[0] = 0.027f; c->sig_gv[1] = 0.030f; c->sig_gv[2] = 0.050f;
+    c->sig_gv[0] = 0.035f; c->sig_gv[1] = 0.039f; c->sig_gv[2] = 0.065f;
     c->sig_gp_bgps[0] = 0.05f; c->sig_gp_bgps[1] = 0.05f; c->sig_gp_bgps[2] = 0.05f;
     c->sig_baro_ground = 0.17f;
     c->baro_var_pa2[0] = 61.7f; c->baro_var_pa2[1] = -20.5f; c->baro_var_pa2[2] = 3.36f;
@@ -50,7 +50,7 @@ void InsCfg_Default(InsCfg_t *c)
     c->tof_max_tilt_cos = 0.9396926f;
     c->tof_min_m = 0.05f;
     c->tof_max_m = 3.0f;
-    c->sig_mag_yaw = 5.0f * DEG2RAD;
+    c->sig_mag_yaw = 2.0f * DEG2RAD;
     c->sig_zupt = 0.05f;
     c->sig_zupt_gnd = 0.10f;
     c->tof_gnd_max = 0.30f;
