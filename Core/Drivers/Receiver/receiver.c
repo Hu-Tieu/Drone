@@ -5,6 +5,7 @@
 #include "5_Supervisor/fault_report.h"
 
 Receiver_HandleTypeDef g_receiver;
+static RcSwitches_t rc_sw = {0U, 0U, 0U, 0U};
 
 /* ============================================================
  *                            INIT
@@ -140,6 +141,7 @@ bool Receiver_ProcessIBUS(Receiver_HandleTypeDef *hrx,
             ch->channel[i] = norm;
         }
 
+        Receiver_DecodeSwitches(ch, &rc_sw);
         hrx->frames_ok++;
         hrx->last_frame_tick = HAL_GetTick();
         got_frame = true;
@@ -148,28 +150,54 @@ bool Receiver_ProcessIBUS(Receiver_HandleTypeDef *hrx,
     return got_frame;
 }
 
+static uint8_t sw2(float c)
+{
+    return (uint8_t)((c > 0.5f) ? 1U : 0U);
+}
+
+static uint8_t sw3(float c)
+{
+    if (c < 0.25f)
+        return 0U;
+    if (c < 0.75f)
+        return 1U;
+    return 2U;
+}
+
+void Receiver_DecodeSwitches(const IBUS_ChannelData *ch, RcSwitches_t *sw)
+{
+    sw->swa = sw2(ch->channel[RC_CH_SWA]);
+    sw->swb = sw2(ch->channel[RC_CH_SWB]);
+    sw->swc = sw3(ch->channel[RC_CH_SWC]);
+    sw->swd = sw2(ch->channel[RC_CH_SWD]);
+}
+
+const RcSwitches_t *Receiver_Switches(void)
+{
+    return &rc_sw;
+}
+
 SystemMode_t Receiver_DecodeMode(const IBUS_ChannelData *ch)
 {
     if (ch == NULL)
         return SYSTEM_MODE_SAFETY;
 
-    float c4 = ch->channel[4];
-    float c5 = ch->channel[5];
+    RcSwitches_t sw;
+    Receiver_DecodeSwitches(ch, &sw);
 
-    int c4_i = (c4 > 0.5f) ? 1 : 0;
-
-    int c5_i;
-    if (c5 < 0.25f)
-        c5_i = 0;
-    else if (c5 < 0.75f)
-        c5_i = 1;
-    else
-        c5_i = 2;
-
-    int state = c4_i * 3 + c5_i;
-    if (state < 0 || state > 5)
+    if (sw.swa == 0U)
         return SYSTEM_MODE_SAFETY;
-    return (SystemMode_t)state;
+    if (sw.swb == 0U)
+    {
+        if (sw.swc == 0U)
+            return SYSTEM_MODE_DEBUG;
+        if (sw.swc == 1U)
+            return SYSTEM_MODE_TEST;
+        return SYSTEM_MODE_SAFETY;
+    }
+    if (sw.swc == RC_SWC_IDLE)
+        return SYSTEM_MODE_IDLE;
+    return SYSTEM_MODE_FLIGHT;
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)

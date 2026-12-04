@@ -68,7 +68,6 @@ typedef struct {
 } PosHold_t;
 
 void PosHold_Reset(PosHold_t *h);
-uint8_t PosHold_Command(uint8_t on);
 void PosHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne);
 uint8_t PosHold_Flags(const PosHold_t *h);
 

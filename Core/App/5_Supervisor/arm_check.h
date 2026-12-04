@@ -19,6 +19,7 @@
 #define ARM_BLK_PERMIT_MASK     ((uint8_t)~(ARM_BLK_NO_PERMIT | ARM_BLK_REARM))
 
 #define ARM_IMU_RECENT_MS       5000U
+#define ARM_THR_MAX_US          1100U
 
 void    ArmCheck_Update(const ControlSystem_t *sys, uint32_t now_ms);
 uint8_t ArmCheck_Mask(void);

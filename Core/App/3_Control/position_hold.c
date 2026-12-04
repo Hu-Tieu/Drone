@@ -7,10 +7,9 @@
 #include "1_Estimation/ins_app.h"
 #include "Config/flight_params.h"
 #include "5_Supervisor/flight_mode.h"
+#include "Receiver/receiver.h"
 #include <math.h>
 #include <string.h>
-
-static volatile uint8_t ph_cmd_on = 0U;
 
 /* ============================================================
  *                           RESET
@@ -19,12 +18,6 @@ void PosHold_Reset(PosHold_t *h)
 {
     memset(h, 0, sizeof(*h));
     h->blend = 1.0f;
-}
-
-uint8_t PosHold_Command(uint8_t on)
-{
-    ph_cmd_on = (uint8_t)(on != 0U);
-    return 1U;
 }
 
 uint8_t PosHold_Flags(const PosHold_t *h)
@@ -175,9 +168,8 @@ void PosHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
     const float dt = dt_or_nominal(sys->state.dt_velocity, 1.0f / (float)VELOCITY_LOOP_HZ);
     const float g = (sys->sensor.imu.g_est > 0.1f) ? sys->sensor.imu.g_est : GRAVITY;
 
-    if (FlightMode_Get() == SYSTEM_MODE_SAFETY)
-        ph_cmd_on = 0U;
-    h->enabled = ph_cmd_on;
+    h->enabled = (uint8_t)((FlightMode_Get() == SYSTEM_MODE_FLIGHT) &&
+                           (Receiver_Switches()->swc == RC_SWC_GPS_HOLD));
     h->allow = allow;
     h->why = 0U;
     if (sys->alt_hold.engaged == 0U)

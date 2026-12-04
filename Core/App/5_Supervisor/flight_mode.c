@@ -7,6 +7,7 @@
 #include "RF24/rf24.h"
 #include "5_Supervisor/debug_mode.h"
 #include "5_Supervisor/arm_check.h"
+#include "Receiver/receiver.h"
 
 const ModeConfig_t mode_table[] = {
     [SYSTEM_MODE_SAFETY] = {
@@ -88,6 +89,19 @@ void FlightMode_HandleRequest(ControlSystem_t *sys, SystemMode_t requested_mode)
 {
     if (requested_mode == SYSTEM_MODE_SAFETY1)
         requested_mode = SYSTEM_MODE_SAFETY;
+    if ((is_armed(mode) != 0U) &&
+        ((requested_mode == SYSTEM_MODE_DEBUG) || (requested_mode == SYSTEM_MODE_TEST)))
+        requested_mode = mode;
+    if ((is_armed(requested_mode) != 0U) && (is_armed(mode) == 0U) &&
+        (sys->sensor.ibus.raw_us[RC_CH_THROTTLE] > ARM_THR_MAX_US))
+    {
+        requested_mode = SYSTEM_MODE_SAFETY;
+        if (safety_rearm_required == 0U)
+        {
+            safety_rearm_required = 1U;
+            safety_rearm_allowed = 1U;
+        }
+    }
     if ((requested_mode == SYSTEM_MODE_FLIGHT) && (AccelOffset_IsValid() == 0U))
         requested_mode = SYSTEM_MODE_SAFETY;
     if ((is_armed(requested_mode) != 0U) && (is_armed(mode) == 0U) &&

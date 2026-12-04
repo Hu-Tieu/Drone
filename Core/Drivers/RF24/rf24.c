@@ -569,8 +569,7 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
         if (pkt.values[0] == (int16_t)RX_MAG_CAL_MAGIC)
         {
             const SystemMode_t m = FlightMode_Get();
-            uint8_t ok = (uint8_t)((m == SYSTEM_MODE_SAFETY) || (m == SYSTEM_MODE_SAFETY1) ||
-                                   (m == SYSTEM_MODE_DEBUG));
+            uint8_t ok = (uint8_t)(m == SYSTEM_MODE_DEBUG);
             if (ok != 0U)
             {
                 if (((uint16_t)pkt.values[1U + MAG_CAL_N_VALUES] & RX_MAG_CAL_FLAG_DEFAULT) != 0U)
@@ -610,10 +609,9 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
 
         if (pkt.values[0] == (int16_t)RX_POS_HOLD_MAGIC)
         {
-            const uint8_t ok = PosHold_Command((uint8_t)(pkt.values[1] != 0));
-            g_last_pid_code = (ok != 0U) ? POS_HOLD_ACK_CODE : POS_HOLD_REJECT_ACK_CODE;
+            g_last_pid_code = POS_HOLD_REJECT_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
-            return (ok != 0U);
+            return false;
         }
 
         if (pkt.values[0] == (int16_t)RX_INS_CFG_MAGIC)

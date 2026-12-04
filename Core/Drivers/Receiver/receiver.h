@@ -20,6 +20,29 @@ typedef struct
 
 #include "main.h"
 
+/* ============================================================
+ *                RC SWITCHES (CH5..CH8 = SWA..SWD)
+ * ============================================================ */
+#define RC_CH_THROTTLE    2U
+#define RC_CH_SWA         4U
+#define RC_CH_SWB         5U
+#define RC_CH_SWC         6U
+#define RC_CH_SWD         7U
+
+#define RC_SWC_IDLE       0U
+#define RC_SWC_ALT_HOLD   1U
+#define RC_SWC_GPS_HOLD   2U
+
+typedef struct
+{
+    uint8_t swa;
+    uint8_t swb;
+    uint8_t swc;
+    uint8_t swd;
+} RcSwitches_t;
+
+void Receiver_DecodeSwitches(const IBUS_ChannelData *ch, RcSwitches_t *sw);
+const RcSwitches_t *Receiver_Switches(void);
 SystemMode_t Receiver_DecodeMode(const IBUS_ChannelData *ch);
 
 #define IBUS_LINK_TIMEOUT_MS   100U

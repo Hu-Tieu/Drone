@@ -198,8 +198,7 @@ uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags)
 {
     g_st.flags = (uint8_t)(((flags & INS_EG_FLAG_QUANT) ? INS_FLAG_QUANT : 0U) |
                            ((flags & INS_EG_FLAG_ENABLE) ? INS_FLAG_ENABLE : 0U) |
-                           ((flags & INS_EG_FLAG_CF_ONLY) ? INS_FLAG_CF_ONLY : 0U) |
-                           (g_st.flags & INS_FLAG_CTRL));
+                           (g_st.flags & (INS_FLAG_CTRL | INS_FLAG_CF_ONLY)));
     g_alt_want = (uint8_t)((flags & INS_EG_FLAG_ALT) != 0U);
     set_nav_mask((uint16_t)(use_mask & (INS_USE_ALL_MEAS | INS_USE_BGPS | INS_USE_BBARO | INS_USE_GRAV)));
     start_align();
@@ -209,6 +208,21 @@ uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags)
 void InsApp_Restart(void)
 {
     start_align();
+}
+
+void InsApp_RcSelect(uint8_t cf_only, uint8_t gps_ok, uint8_t nav_auto)
+{
+    if (cf_only != 0U)
+        g_st.flags |= INS_FLAG_CF_ONLY;
+    else
+        g_st.flags &= (uint8_t)~INS_FLAG_CF_ONLY;
+
+    if (nav_auto == 0U)
+        return;
+    const uint16_t want = (gps_ok != 0U) ? (uint16_t)(g_st.use_mask_cmd | INS_USE_GPS_MEAS)
+                                         : (uint16_t)(g_st.use_mask_cmd & (uint16_t)~INS_USE_GPS_MEAS);
+    if (want != g_st.use_mask_cmd)
+        set_nav_mask(want);
 }
 
 /* ============================================================

@@ -349,6 +349,8 @@ static void handle_receiver(SchedulerContext_t *ctx) {
         (RcFailsafe_OnFrame(sys) == 0U)) {
         SystemMode_t requested_mode = Receiver_DecodeMode(&sys->sensor.ibus);
         FlightMode_HandleRequest(sys, requested_mode);
+        InsApp_RcSelect(Receiver_Switches()->swd, sys->gps_nav.gps_ok,
+                        (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY));
         Setpoint_FromReceiver(&sys->sensor, &sys->signals, FlightMode_Get());
     }
 }

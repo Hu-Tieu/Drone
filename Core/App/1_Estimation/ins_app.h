@@ -92,6 +92,7 @@ typedef struct {
 void InsApp_Init(void);
 uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags);
 void InsApp_Restart(void);
+void InsApp_RcSelect(uint8_t cf_only, uint8_t gps_ok, uint8_t nav_auto);
 
 void InsApp_OnGyro(const IMU_Data_t *imu);
 void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, uint8_t on_ground, float gyro_mean[3]);
