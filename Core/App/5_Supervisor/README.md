@@ -112,8 +112,8 @@ ARM cần **2 thứ**: gạt RC sang IDLE/FLIGHT **và** giấy phép 1 lần t�
 |---|---|---|---|
 | 0x01 | NO_PERMIT | chưa có giấy phép 'AR' | khi PC gửi 'AR' hợp lệ |
 | 0x02 | BARO_STALE | `HLT_BARO` = 0 | có |
-| 0x04 | IMU_STALL_CUT | IMU treo đã cắt motor | **không**, xóa bit IMU_STALL bằng 'FC' |
-| 0x08 | ADC | bit lỗi ADC latched | **không**, xóa bằng 'FC' |
+| 0x04 | FAULT | IMU treo đã cắt motor, hoặc lỗi ADC latched (xem `fault_latched`) | **không**, xóa bằng 'FC' |
+| 0x08 | NAV_GPS | EKF19 ở mode GPS (EG `gps`) mà chưa có fix (`HLT_GPS` = 0) | có, khi có fix hoặc chuyển `nogps` |
 | 0x10 | IMU_RECENT | `HLT_IMU` = 0, hoặc IMU_DROP / LOOP_OVERRUN trong 5 s | có (sau 5 s) |
 | 0x20 | VBAT_LOW | Vbat < 10,9 V (trễ 0,1 V) | có |
 | 0x40 | SETUP | chưa gửi PID rate/angle | khi PC gửi PID |
@@ -192,7 +192,7 @@ PC (`Visualize/telemetry_protocol.py`): `decode_packet10`, `FAULT_NAMES`, `fault
 ## 9. Quy trình dùng
 
 1. Bật drone, mở realtime_data. Dòng ARM liệt kê lý do chặn (`arm_block_text`).
-2. Gửi PID (bỏ SETUP), gạt RC về SAFETY (bỏ REARM). Nếu còn bit ADC/IMU_STALL_CUT: xem lỗi, xử lý, bấm XOA LOI DRONE.
+2. Gửi PID (bỏ SETUP), gạt RC về SAFETY (bỏ REARM). Nếu còn bit FAULT: xem lỗi, xử lý, bấm XOA LOI DRONE.
 3. Bấm CHO PHEP ARM (ack 23), gạt RC sang IDLE/FLIGHT trong lúc giấy phép còn.
 4. Khi bay: ô mode đỏ `CANH BAO …` → hạ cánh. Chi tiết lỗi xem dòng LOI (nguồn HEALTH cho biết chức năng nào mất).
 5. Sau mỗi lần cắt motor: gạt SAFETY, xem lỗi, xóa, xin giấy phép lại.

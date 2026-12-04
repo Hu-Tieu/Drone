@@ -7,6 +7,7 @@
 #include "5_Supervisor/battery_monitor.h"
 #include "5_Supervisor/health.h"
 #include "flight_system.h"
+#include "1_Estimation/ins_app.h"
 #include "RF24/rf24.h"
 
 /* ============================================================
@@ -48,11 +49,11 @@ void ArmCheck_Update(const ControlSystem_t *sys, uint32_t now_ms)
             ((f.last_detail & FAULT_DET_IMU_STALL_CUT) != 0U))
             stall_cut = 1U;
     }
-    if (stall_cut != 0U)
-        m |= ARM_BLK_IMU_STALL_CUT;
+    if ((stall_cut != 0U) || ((latched & (1UL << FAULT_ADC)) != 0U))
+        m |= ARM_BLK_FAULT;
 
-    if ((latched & (1UL << FAULT_ADC)) != 0U)
-        m |= ARM_BLK_ADC;
+    if ((InsApp_NavGps() != 0U) && ((h & HLT_GPS) == 0U))
+        m |= ARM_BLK_NAV_GPS;
 
     if (((h & HLT_IMU) == 0U) ||
         (fault_recent(FAULT_IMU_DROP, now_ms) != 0U) ||

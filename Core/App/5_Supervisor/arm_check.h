@@ -9,8 +9,8 @@
  * ============================================================ */
 #define ARM_BLK_NO_PERMIT       0x01U
 #define ARM_BLK_BARO_STALE      0x02U
-#define ARM_BLK_IMU_STALL_CUT   0x04U
-#define ARM_BLK_ADC             0x08U
+#define ARM_BLK_FAULT           0x04U
+#define ARM_BLK_NAV_GPS         0x08U
 #define ARM_BLK_IMU_RECENT      0x10U
 #define ARM_BLK_VBAT_LOW        0x20U
 #define ARM_BLK_SETUP           0x40U
