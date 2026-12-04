@@ -58,6 +58,7 @@ typedef struct {
 
     float arw_g[3];
     float vrw_a[3];
+    float vrw_a_fly[3];
     float rw_bg[3];
     float rw_ba[3];
     float gm_sig_gps[3];
@@ -132,6 +133,7 @@ typedef struct {
     uint32_t n_reset;
     uint8_t noaid;
     float g_ref;
+    uint8_t fly;
 } InsEkf_t;
 
 void InsCfg_Default(InsCfg_t *c);
@@ -141,6 +143,7 @@ float InsCfg_RBaro(const InsCfg_t *c, uint8_t has_duty, float duty);
 void InsEkf_Init(InsEkf_t *e, const InsCfg_t *cfg, const InsNom_t *x0, const float p0_diag[INS_N]);
 void InsEkf_PropagateNominal(const InsCfg_t *cfg, InsNom_t *x, const float w_m[3], const float f_m[3], float dt);
 void InsEkf_Predict(InsEkf_t *e, const float w_m[3], const float f_m[3], float dt);
+void InsEkf_SetFly(InsEkf_t *e, uint8_t fly);
 void InsEkf_AddGapNoise(InsEkf_t *e, float dt);
 uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3], float H[3][INS_N], float r[3]);
 uint8_t InsEkf_Fuse(InsEkf_t *e, uint8_t kind, const float *z, InsUpd_t out[3]);

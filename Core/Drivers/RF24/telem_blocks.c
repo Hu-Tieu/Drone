@@ -451,7 +451,8 @@ static uint8_t tb_put_ekf(TbPacker_t *p, const TbEntry_t *e)
         b.c.t01 = tb_now01();
         b.c.state = st->state;
         b.c.flags = st->flags;
-        b.c.use_mask = st->use_mask;
+        b.c.use_mask = (uint16_t)(st->use_mask | (st->nav_gps ? INS_NAV_TLM_GPS : 0U) |
+                                  (st->nav_fallback ? INS_NAV_TLM_FALLBACK : 0U));
         b.c.run_id = st->run_id;
         b.c.t_align0 = (uint16_t)st->t_align0;
         b.c.t_align1 = (uint16_t)st->t_align1;

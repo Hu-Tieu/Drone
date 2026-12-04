@@ -31,6 +31,7 @@ void InsCfg_Default(InsCfg_t *c)
 
     c->arw_g[0] = 9.4e-5f;   c->arw_g[1] = 10.3e-5f;  c->arw_g[2] = 8.4e-5f;
     c->vrw_a[0] = 1.16e-3f;  c->vrw_a[1] = 1.07e-3f;  c->vrw_a[2] = 1.26e-3f;
+    c->vrw_a_fly[0] = 5.8e-2f; c->vrw_a_fly[1] = 5.35e-2f; c->vrw_a_fly[2] = 6.3e-2f;
     c->rw_bg[0] = 4.8e-5f;   c->rw_bg[1] = 4.8e-5f;   c->rw_bg[2] = 1.9e-6f;
     c->rw_ba[0] = 9e-5f;     c->rw_ba[1] = 9e-5f;     c->rw_ba[2] = 9e-4f;
     c->gm_sig_gps[0] = 1.0f; c->gm_sig_gps[1] = 1.1f; c->gm_sig_gps[2] = 1.8f;
@@ -142,6 +143,7 @@ void InsEkf_Init(InsEkf_t *e, const InsCfg_t *cfg, const InsNom_t *x0, const flo
     e->qc[15] = cfg->rw_bbaro * cfg->rw_bbaro;
     e->noaid = 1U;
     e->g_ref = cfg->g;
+    e->fly = 0U;
     mask_P(e);
 }
 
@@ -166,6 +168,16 @@ void InsEkf_PropagateNominal(const InsCfg_t *cfg, InsNom_t *x, const float w_m[3
     ins_qexp(phi, dq);
     ins_qmul(x->q, dq, x->q);
     ins_qnormalize(x->q);
+}
+
+void InsEkf_SetFly(InsEkf_t *e, uint8_t fly)
+{
+    if (e->fly == fly)
+        return;
+    const float *v = fly ? e->cfg->vrw_a_fly : e->cfg->vrw_a;
+    for (int i = 0; i < 3; i++)
+        e->qc[i] = v[i] * v[i];
+    e->fly = fly;
 }
 
 void InsEkf_Predict(InsEkf_t *e, const float w_m[3], const float f_m[3], float dt)

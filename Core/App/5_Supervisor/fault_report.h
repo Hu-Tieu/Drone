@@ -71,6 +71,7 @@ _Static_assert(FAULT_N <= 32, "fault bits must fit uint32_t");
 #define FAULT_DET_GPS_RX_OVERFLOW    4U
 
 #define FAULT_DET_GPS_INIT           0x80000000UL
+#define FAULT_DET_GPS_NAV_FALLBACK   0x40000000UL
 
 #define FAULT_DET_RF_READBACK        0x80000000UL
 

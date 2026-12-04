@@ -43,6 +43,15 @@
 #define INS_EG_FLAG_CF_ONLY      0x0004U
 #define INS_EG_FLAG_ALT          0x0008U
 
+#define INS_USE_GPS_MEAS         0x0006U
+#define INS_APP_MASK_NOGPS       0x07F8U
+#define INS_APP_MASK_GPS         (INS_APP_MASK_NOGPS | INS_USE_GPS_MEAS)
+#define INS_APP_BOOT_MASK        INS_APP_MASK_NOGPS
+#define INS_APP_GPS_LOST_T01     30000U
+
+#define INS_NAV_TLM_GPS          0x8000U
+#define INS_NAV_TLM_FALLBACK     0x4000U
+
 #define INS_APP_CKPT_PERIOD      50000U
 #define INS_APP_CKPT_CHUNK       24U
 #define INS_APP_CKPT_HDR         29U
@@ -72,6 +81,12 @@ typedef struct {
     uint32_t n_service;
     uint32_t t_in[INS_IN_N];
     uint32_t n_ckpt;
+    uint16_t use_mask_cmd;
+    uint8_t nav_gps;
+    uint8_t nav_fallback;
+    uint8_t has_gps_good;
+    uint32_t t_gps_good;
+    uint32_t n_fallback;
 } InsAppStatus_t;
 
 void InsApp_Init(void);
@@ -88,6 +103,8 @@ uint8_t InsApp_Service(void);
 uint8_t InsApp_Busy(void);
 void InsApp_SetCtrlActive(uint8_t on);
 uint8_t InsApp_AltWanted(void);
+uint8_t InsApp_NavGps(void);
+uint8_t InsApp_NavFallback(void);
 
 const InsAppStatus_t *InsApp_Status(void);
 const InsHz_t *InsApp_Horizon(void);

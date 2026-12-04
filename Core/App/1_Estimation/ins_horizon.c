@@ -244,6 +244,7 @@ static void step_end(InsHz_t *h)
 static void step_begin(InsHz_t *h, const InsImu_t *s)
 {
     InsEkf_t *e = &h->ekf;
+    InsEkf_SetFly(e, (uint8_t)(s->mo == 0U));
     if (h->has_t)
     {
         int32_t dk = tdiff(s->t, h->t_ekf);
@@ -367,6 +368,7 @@ void InsHz_PushImu(InsHz_t *h, uint32_t t, const float w[3], const float f[3], u
     }
     InsImu_t *s = &h->imu[(h->imu_head + h->imu_n) % INS_IMU_BUF];
     s->t = t;
+    s->mo = motors_off;
     for (int i = 0; i < 3; i++)
     {
         s->w[i] = w[i];

@@ -74,7 +74,9 @@ static uint8_t est_wanted(void)
 static uint8_t health_required(void)
 {
     const SystemMode_t m = FlightMode_Get();
-    const uint8_t est = (est_wanted() != 0U) ? HLT_EST : 0U;
+    uint8_t est = (est_wanted() != 0U) ? HLT_EST : 0U;
+    if ((est != 0U) && (InsApp_NavGps() != 0U))
+        est |= HLT_GPS;
     if (m == SYSTEM_MODE_IDLE)
         return (uint8_t)(HLT_WARN_IDLE | est);
     if (m != SYSTEM_MODE_FLIGHT)

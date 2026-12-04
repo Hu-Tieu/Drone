@@ -1,6 +1,7 @@
 #include "ins_app.h"
 #include "6_Runtime/timebase.h"
 #include "RF24/telem_blocks.h"
+#include "5_Supervisor/fault_report.h"
 #include <string.h>
 #include <math.h>
 
@@ -84,22 +85,34 @@ static void apply_use_mask(void)
     g_cfg_crc = crc_bytes(0U, &g_cfg, sizeof(g_cfg));
 }
 
-static uint16_t default_use_mask(void)
+static void set_nav_mask(uint16_t mask)
 {
-    InsCfg_t c;
-    InsCfg_Default(&c);
-    uint16_t m = 0U;
-    if (c.use_gv) m |= (uint16_t)(1U << INS_GV);
-    if (c.use_gp) m |= (uint16_t)(1U << INS_GP);
-    if (c.use_baro) m |= (uint16_t)(1U << INS_BARO);
-    if (c.use_tof) m |= (uint16_t)(1U << INS_TOF);
-    if (c.use_mag) m |= (uint16_t)(1U << INS_MAG);
-    if (c.use_zupt) m |= (uint16_t)(1U << INS_ZUPT);
-    if (c.use_zaru) m |= (uint16_t)(1U << INS_ZARU);
-    if (c.use_bgps) m |= INS_USE_BGPS;
-    if (c.use_bbaro) m |= INS_USE_BBARO;
-    if (c.use_grav) m |= INS_USE_GRAV;
-    return m;
+    g_st.use_mask_cmd = mask;
+    g_st.use_mask = mask;
+    g_st.nav_gps = (uint8_t)((mask & INS_USE_GPS_MEAS) != 0U);
+    g_st.nav_fallback = 0U;
+    apply_use_mask();
+}
+
+static void nav_service(uint32_t t01, uint8_t motors_off)
+{
+    if (motors_off)
+    {
+        if (g_st.nav_fallback)
+            set_nav_mask(g_st.use_mask_cmd);
+        return;
+    }
+    if (!g_st.nav_gps || g_st.nav_fallback || !running())
+        return;
+    const uint32_t lost = g_st.has_gps_good ? (t01 - g_st.t_gps_good) : 0xFFFFFFFFU;
+    if (lost <= INS_APP_GPS_LOST_T01)
+        return;
+    g_st.use_mask = (uint16_t)(g_st.use_mask_cmd & (uint16_t)~INS_USE_GPS_MEAS);
+    g_st.nav_fallback = 1U;
+    g_st.n_fallback++;
+    apply_use_mask();
+    Fault_Report(FAULT_GPS_LINK, DRV_ERR_STALE,
+                 FAULT_DET_GPS_NAV_FALLBACK | ((lost / 10U > 0xFFFFU) ? 0xFFFFU : lost / 10U));
 }
 
 static void start_align(void)
@@ -169,12 +182,11 @@ void InsApp_Init(void)
     {
         memset(&g_st, 0, sizeof(g_st));
         InsCfg_Default(&g_cfg);
-        g_st.use_mask = default_use_mask();
+        set_nav_mask(INS_APP_BOOT_MASK);
         g_st.flags = (uint8_t)((INS_APP_DEFAULT_QUANT ? INS_FLAG_QUANT : 0U) |
                                (INS_APP_DEFAULT_ENABLE ? INS_FLAG_ENABLE : 0U) |
                                (INS_APP_DEFAULT_CTRL ? 0U : INS_FLAG_CF_ONLY));
         g_st.last_gps_count = 0xFFFFFFFFU;
-        apply_use_mask();
         configured = 1U;
     }
     g_gyro_n = 0U;
@@ -184,13 +196,12 @@ void InsApp_Init(void)
 
 uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags)
 {
-    g_st.use_mask = (uint16_t)(use_mask & (INS_USE_ALL_MEAS | INS_USE_BGPS | INS_USE_BBARO | INS_USE_GRAV));
     g_st.flags = (uint8_t)(((flags & INS_EG_FLAG_QUANT) ? INS_FLAG_QUANT : 0U) |
                            ((flags & INS_EG_FLAG_ENABLE) ? INS_FLAG_ENABLE : 0U) |
                            ((flags & INS_EG_FLAG_CF_ONLY) ? INS_FLAG_CF_ONLY : 0U) |
                            (g_st.flags & INS_FLAG_CTRL));
     g_alt_want = (uint8_t)((flags & INS_EG_FLAG_ALT) != 0U);
-    apply_use_mask();
+    set_nav_mask((uint16_t)(use_mask & (INS_USE_ALL_MEAS | INS_USE_BGPS | INS_USE_BBARO | INS_USE_GRAV)));
     start_align();
     return 1U;
 }
@@ -226,6 +237,7 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
         g_st.flags &= (uint8_t)~INS_FLAG_MOTORS_OFF;
     if (g_st.state == INS_ST_OFF)
         return;
+    nav_service(t01, motors_off);
 
     float w[3], f[3];
     if ((g_st.flags & INS_FLAG_QUANT) != 0U)
@@ -331,6 +343,16 @@ uint8_t InsApp_AltWanted(void)
     return g_alt_want;
 }
 
+uint8_t InsApp_NavGps(void)
+{
+    return (uint8_t)(g_st.nav_gps && !g_st.nav_fallback);
+}
+
+uint8_t InsApp_NavFallback(void)
+{
+    return g_st.nav_fallback;
+}
+
 void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)
 {
     if (!use_kind(INS_MAG) || g_st.state == INS_ST_OFF)
@@ -369,6 +391,11 @@ void InsApp_OnGps(const GPS_Data_t *g, uint32_t t01)
     if (g->update_count == g_st.last_gps_count)
         return;
     g_st.last_gps_count = g->update_count;
+    if ((g->fix_type >= 3U) && (g->fix_ok != 0U))
+    {
+        g_st.t_gps_good = t01;
+        g_st.has_gps_good = 1U;
+    }
     if (!started(t01) || !(use_kind(INS_GV) || use_kind(INS_GP)))
         return;
     if ((g->fix_type < 3U) || (g->fix_ok == 0U))

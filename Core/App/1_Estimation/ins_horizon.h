@@ -28,6 +28,7 @@ typedef struct {
     uint32_t t;
     float w[3];
     float f[3];
+    uint8_t mo;
 } InsImu_t;
 
 typedef struct {
