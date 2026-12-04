@@ -137,7 +137,7 @@ void RcFailsafe_Update(ControlSystem_t *sys, uint32_t now_ms)
 
     fs_hold_level(sys);
 
-    const AltitudeEstimator_t *e = &sys->alt_est;
+    const AltSrc_t *e = &sys->alt_src;
     const float hover = FlightParams_HoverThrust(sys);
     const uint8_t still = (uint8_t)((e->valid != 0U) && (fabsf(e->v) < RC_FS_LANDED_V_MS) &&
                                     ((e->h < RC_FS_LANDED_H_M) ||

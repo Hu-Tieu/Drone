@@ -1073,16 +1073,19 @@ static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
     p->cf_weight_theta = f32_to_u8_weight(sys->estimator.theta.accel_weight);
 
     const AltitudeEstimator_t *e = &sys->alt_est;
-    p->alt_h = f32_to_i16(e->h, TELEM_SCALE);
-    p->alt_v = f32_to_i16(e->v, TELEM_SCALE);
+    const AltSrc_t *as = &sys->alt_src;
+    const uint8_t alt_source = (as->src == ALT_SRC_INS) ? TELEM_ALT_SOURCE_INS : (uint8_t)e->source;
+    p->alt_h = f32_to_i16(as->h, TELEM_SCALE);
+    p->alt_v = f32_to_i16(as->v, TELEM_SCALE);
     p->alt_z_sp = f32_to_i16(sys->signals.position_sp.z, TELEM_SCALE);
     p->alt_vz_sp = f32_to_i16(sys->signals.velocity_sp.vz, TELEM_SCALE);
     p->alt_tof_h = f32_to_i16(e->tof_height, TELEM_SCALE);
     p->alt_accel_bias = f32_to_i16(e->accel_bias, TELEM_SCALE);
     p->alt_flags = (uint8_t)(
         ((sys->alt_hold.engaged != 0U) ? TELEM_ALT_ENGAGED : 0U) |
-        ((e->valid != 0U) ? TELEM_ALT_VALID : 0U) |
-        (((uint8_t)e->source << TELEM_ALT_SOURCE_SHIFT) & TELEM_ALT_SOURCE_MASK) |
+        ((as->valid != 0U) ? TELEM_ALT_VALID : 0U) |
+        ((alt_source << TELEM_ALT_SOURCE_SHIFT) & TELEM_ALT_SOURCE_MASK) |
+        ((InsApp_AltWanted() != 0U) ? TELEM_ALT_INS_WANTED : 0U) |
         ((e->tof_rejected != 0U) ? TELEM_ALT_TOF_REJECTED : 0U) |
         (((sys->alt_hold.engaged != 0U) && (sys->alt_hold.blend < 1.0f))
             ? TELEM_ALT_BLENDING : 0U));
@@ -1093,7 +1096,8 @@ static void build_debug(Packet4_t *p, const ControlSystem_t *sys, uint16_t seq)
                               ((RcFailsafe_Descending() != 0U) ? TELEM_CTRL_RC_FS_DESCEND : 0U) |
                               (((Health_Warn() & HLT_ALT) != 0U) ? TELEM_CTRL_HLT_WARN_ALT : 0U) |
                               (((Health_Warn() & HLT_BATT) != 0U) ? TELEM_CTRL_HLT_WARN_BATT : 0U) |
-                              (((Health_Warn() & (HLT_IMU | HLT_BARO)) != 0U) ? TELEM_CTRL_HLT_WARN_SENSOR : 0U));
+                              (((Health_Warn() & (HLT_IMU | HLT_BARO)) != 0U) ? TELEM_CTRL_HLT_WARN_SENSOR : 0U) |
+                              (((Health_Warn() & HLT_EST) != 0U) ? TELEM_CTRL_HLT_WARN_EST : 0U));
     p->alt_reanchor = e->reanchor_count;
     p->alt_stick_center = f32_to_u8_weight(sys->alt_hold.stick_center);
 }

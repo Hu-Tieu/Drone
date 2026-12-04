@@ -37,7 +37,7 @@ static void alt_hold_disengage(ControlSystem_t *sys, uint8_t ramp)
 void AltHold_Update(ControlSystem_t *sys, uint8_t allow, uint8_t airborne)
 {
     AltHold_t *ah = &sys->alt_hold;
-    AltitudeEstimator_t *e = &sys->alt_est;
+    AltSrc_t *e = &sys->alt_src;
     ControlSignals_t *sig = &sys->signals;
 
     const float dt = dt_or_nominal(sys->state.dt_velocity, 1.0f / (float)VELOCITY_LOOP_HZ);

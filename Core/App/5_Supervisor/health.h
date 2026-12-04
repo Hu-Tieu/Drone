@@ -14,7 +14,8 @@
 #define HLT_GPS                 0x10U
 #define HLT_RC                  0x20U
 #define HLT_BATT                0x40U
-#define HLT_ALL                 0x7FU
+#define HLT_EST                 0x80U
+#define HLT_ALL                 0xFFU
 
 #define HLT_IMU_MAX_AGE_MS      15U
 #define HLT_BARO_MAX_AGE_MS     300U

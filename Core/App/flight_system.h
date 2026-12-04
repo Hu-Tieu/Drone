@@ -19,6 +19,7 @@
 #include "1_Estimation/gps_navigation.h"
 #include "1_Estimation/ins_app.h"
 #include "1_Estimation/attitude_source.h"
+#include "1_Estimation/altitude_source.h"
 
 #include "2_Guidance/setpoint_generator.h"
 
@@ -89,6 +90,7 @@ struct ControlSystem_t {
      *                          Altitude
      * ============================================================ */
     AltitudeEstimator_t alt_est;
+    AltSrc_t alt_src;
     AltHold_t alt_hold;
 };
 

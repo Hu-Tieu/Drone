@@ -121,6 +121,7 @@ void FlightSystem_Init(ControlSystem_t *sys)
     PID_Init(&sys->velocity_ctrl.vz, ALT_VEL_KP, ALT_VEL_KI, ALT_VEL_KD,
              -ALT_ACC_MAX, ALT_ACC_MAX);
     AltEst_Reset(&sys->alt_est);
+    AltSrc_Reset(&sys->alt_src);
     sys->alt_hold.engaged = 0U;
     sys->alt_hold.hover_thrust = 0.0f;
     sys->alt_hold.thrust_engage = 0.0f;

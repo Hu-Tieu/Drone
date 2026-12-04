@@ -156,6 +156,8 @@ typedef struct __attribute__((packed))
 #define TELEM_ALT_SOURCE_MASK            0x0CU
 #define TELEM_ALT_TOF_REJECTED           0x10U
 #define TELEM_ALT_BLENDING               0x20U
+#define TELEM_ALT_INS_WANTED             0x40U
+#define TELEM_ALT_SOURCE_INS             3U
 #define TELEM_THROTTLE_SCALE             255.0f
 #define TELEM_VIB_GYRO_SCALE             100.0f
 #define TELEM_VIB_ACCEL_SCALE            1000.0f
@@ -167,6 +169,7 @@ typedef struct __attribute__((packed))
 #define TELEM_CTRL_HLT_WARN_ALT          0x10U
 #define TELEM_CTRL_HLT_WARN_BATT         0x20U
 #define TELEM_CTRL_HLT_WARN_SENSOR       0x40U
+#define TELEM_CTRL_HLT_WARN_EST          0x80U
 #define TELEM_KF_SCALE                   1.0e8f
 
 #define TELEM_SCALE                      1000.0f

@@ -33,6 +33,8 @@ void AttSrc_OnInsSample(AttSrc_t *s, const DroneState_t *state)
     InsNom_t x;
     uint32_t t_out;
     InsHz_Output(InsApp_Horizon(), &x, &t_out);
+    if (!(isfinite(x.p[2]) && isfinite(x.v[2])))
+        return;
     float r, p, y;
     ins_q_to_euler(x.q, &r, &p, &y);
     if (!(isfinite(r) && isfinite(p) && isfinite(y)))
@@ -40,6 +42,11 @@ void AttSrc_OnInsSample(AttSrc_t *s, const DroneState_t *state)
     s->ins[0] = wrap_pi(r + state->euler_offset.x);
     s->ins[1] = wrap_pi(p + state->euler_offset.y);
     s->ins[2] = wrap_pi(y);
+    const InsHz_t *hz = InsApp_Horizon();
+    s->ins_pd = x.p[2];
+    s->ins_vd = x.v[2];
+    s->gnd_pd = hz->ekf.p_d_gnd;
+    s->has_gnd = hz->ekf.has_gnd;
     s->has_ins = 1U;
     s->cyc_last = Timebase_Cycles() - c0;
     if (s->cyc_last > s->cyc_max)

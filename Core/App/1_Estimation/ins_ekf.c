@@ -14,6 +14,7 @@ void InsCfg_Default(InsCfg_t *c)
     memset(c, 0, sizeof(*c));
     c->g = 9.78f;
     c->r_b[0] = 0.08f; c->r_b[1] = -0.05f; c->r_b[2] = -0.14f;
+    c->r_t[0] = 0.0f; c->r_t[1] = 0.0f; c->r_t[2] = 0.06f;
     c->mag_decl = -1.0f * DEG2RAD;
     c->gps_delay_s = 0.20f;
 

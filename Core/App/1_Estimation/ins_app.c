@@ -12,6 +12,7 @@ static InsHz_t g_hz;
 static InsAlign_t g_align;
 static InsAppStatus_t g_st;
 static uint16_t g_cfg_crc;
+static uint8_t g_alt_want = INS_APP_DEFAULT_ALT;
 
 static float g_gyro_sum[3];
 static uint32_t g_gyro_n;
@@ -188,6 +189,7 @@ uint8_t InsApp_Command(uint16_t use_mask, uint16_t flags)
                            ((flags & INS_EG_FLAG_ENABLE) ? INS_FLAG_ENABLE : 0U) |
                            ((flags & INS_EG_FLAG_CF_ONLY) ? INS_FLAG_CF_ONLY : 0U) |
                            (g_st.flags & INS_FLAG_CTRL));
+    g_alt_want = (uint8_t)((flags & INS_EG_FLAG_ALT) != 0U);
     apply_use_mask();
     start_align();
     return 1U;
@@ -245,12 +247,7 @@ void InsApp_OnAccel(const IMU_Data_t *imu, uint32_t t01, uint8_t motors_off, flo
     if (g_st.state == INS_ST_ALIGN)
     {
         const uint32_t c0 = Timebase_Cycles();
-        if (!motors_off)
-        {
-            start_align();
-            return;
-        }
-        if (!InsAlign_Still(&g_align, w, f))
+        if (!motors_off || !InsAlign_Still(&g_align, w, f))
         {
             InsAlign_Reset(&g_align);
             g_st.align_n = 0U;
@@ -327,6 +324,11 @@ void InsApp_SetCtrlActive(uint8_t on)
         g_st.flags |= INS_FLAG_CTRL;
     else
         g_st.flags &= (uint8_t)~INS_FLAG_CTRL;
+}
+
+uint8_t InsApp_AltWanted(void)
+{
+    return g_alt_want;
 }
 
 void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)

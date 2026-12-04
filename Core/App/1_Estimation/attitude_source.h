@@ -18,6 +18,10 @@ typedef struct {
     uint8_t has_ins;
     uint8_t run_id;
     float ins[3];
+    float ins_pd;
+    float ins_vd;
+    float gnd_pd;
+    uint8_t has_gnd;
     float off[3];
     float out[3];
     uint32_t n_switch;

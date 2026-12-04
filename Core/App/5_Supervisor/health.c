@@ -8,6 +8,7 @@
 #include "5_Supervisor/ground_detector.h"
 #include "5_Supervisor/rc_failsafe.h"
 #include "IMU/imu.h"
+#include "1_Estimation/ins_app.h"
 #include "flight_system.h"
 
 /* ============================================================
@@ -40,8 +41,12 @@ static uint8_t health_compute(const ControlSystem_t *sys, uint32_t now_ms)
     const AltitudeEstimator_t *e = &sys->alt_est;
     if ((e->tof_last_ms != 0U) && ((now_ms - e->tof_last_ms) <= HLT_TOF_MAX_AGE_MS))
         h |= HLT_TOF;
-    if (e->valid != 0U)
+    if (sys->alt_src.valid != 0U)
         h |= HLT_ALT;
+
+    if ((InsApp_Status()->state == INS_ST_RUN) && (sys->att_src.has_ins != 0U) &&
+        (sys->att_src.run_id == InsApp_Status()->run_id))
+        h |= HLT_EST;
 
     if (sys->gps_nav.gps_ok != 0U)
         h |= HLT_GPS;
@@ -58,16 +63,25 @@ static uint8_t health_compute(const ControlSystem_t *sys, uint32_t now_ms)
 /* ============================================================
  *               CHUC NANG CAN CHO MODE HIEN TAI
  * ============================================================ */
+static uint8_t est_wanted(void)
+{
+    const InsAppStatus_t *st = InsApp_Status();
+    if ((st->flags & INS_FLAG_ENABLE) == 0U)
+        return 0U;
+    return (uint8_t)(((st->flags & INS_FLAG_CF_ONLY) == 0U) || (InsApp_AltWanted() != 0U));
+}
+
 static uint8_t health_required(void)
 {
     const SystemMode_t m = FlightMode_Get();
+    const uint8_t est = (est_wanted() != 0U) ? HLT_EST : 0U;
     if (m == SYSTEM_MODE_IDLE)
-        return HLT_WARN_IDLE;
+        return (uint8_t)(HLT_WARN_IDLE | est);
     if (m != SYSTEM_MODE_FLIGHT)
         return 0U;
     if (GroundDetector_IsOnGround() != 0U)
-        return (uint8_t)(HLT_WARN_FLIGHT & (uint8_t)~HLT_ALT);
-    return HLT_WARN_FLIGHT;
+        return (uint8_t)((HLT_WARN_FLIGHT & (uint8_t)~HLT_ALT) | est);
+    return (uint8_t)(HLT_WARN_FLIGHT | est);
 }
 
 /* ============================================================

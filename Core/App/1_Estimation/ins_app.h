@@ -14,6 +14,7 @@
 #define INS_APP_DEFAULT_ENABLE   1U
 #define INS_APP_DEFAULT_QUANT    1U
 #define INS_APP_DEFAULT_CTRL     1U
+#define INS_APP_DEFAULT_ALT      0U
 
 #define INS_APP_GYRO_SCALE       2000.0
 #define INS_APP_ACC_SCALE        400.0
@@ -40,6 +41,7 @@
 #define INS_EG_FLAG_QUANT        0x0001U
 #define INS_EG_FLAG_ENABLE       0x0002U
 #define INS_EG_FLAG_CF_ONLY      0x0004U
+#define INS_EG_FLAG_ALT          0x0008U
 
 #define INS_APP_CKPT_PERIOD      50000U
 #define INS_APP_CKPT_CHUNK       24U
@@ -85,6 +87,7 @@ void InsApp_OnTof(int16_t distance_mm, uint16_t sigma_x10, uint8_t valid, uint32
 uint8_t InsApp_Service(void);
 uint8_t InsApp_Busy(void);
 void InsApp_SetCtrlActive(uint8_t on);
+uint8_t InsApp_AltWanted(void);
 
 const InsAppStatus_t *InsApp_Status(void);
 const InsHz_t *InsApp_Horizon(void);

@@ -278,6 +278,7 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
                                                1.0f / (float)VELOCITY_LOOP_HZ);
         Attitude_BodyToWorld(&sys->state);
         AltEst_Update(sys);
+        AltSrc_Update(&sys->alt_src, &sys->alt_est, &sys->att_src, sys->state.dt_velocity);
 
         const uint8_t alt_hold_allow =
             (uint8_t)((((FlightMode_Get() == SYSTEM_MODE_FLIGHT) &&
