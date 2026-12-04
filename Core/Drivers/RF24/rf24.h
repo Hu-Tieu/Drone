@@ -746,5 +746,6 @@ DrvStatus_t NRF24_Send(void);
 void NRF24_BindControlSystem(ControlSystem_t *sys);
 bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t length);
 uint8_t NRF24_IsRateAnglePidReceived(void);
+uint16_t NRF24_MaxRtCount(void);
 
 #endif

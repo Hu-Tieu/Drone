@@ -1,13 +1,19 @@
 #include "telem_vars.h"
+#include "telem_blocks.h"
+#include "rf24.h"
 #include "main.h"
 #include "flight_system.h"
 #include "5_Supervisor/flight_mode.h"
 #include "5_Supervisor/arm_check.h"
 #include "5_Supervisor/health.h"
 #include "5_Supervisor/fault_report.h"
+#include "5_Supervisor/rc_failsafe.h"
 #include "1_Estimation/ins_app.h"
 #include "3_Control/position_hold.h"
 #include "Receiver/receiver.h"
+#include "IMU/imu.h"
+#include "PWM/PWM.h"
+#include "GPS/gps.h"
 #include <string.h>
 
 extern ControlSystem_t sys;
@@ -25,6 +31,49 @@ static uint8_t tv_rc_sw(void)
 {
     const RcSwitches_t *sw = Receiver_Switches();
     return (uint8_t)((sw->swa & 1U) | ((sw->swb & 1U) << 1) | ((sw->swc & 3U) << 2) | ((sw->swd & 1U) << 4));
+}
+
+static uint8_t tv_alt_source(void)
+{
+    return (sys.alt_src.src == ALT_SRC_INS) ? (uint8_t)TELEM_ALT_SOURCE_INS : (uint8_t)sys.alt_est.source;
+}
+
+static float tv_ekf_align_s(void)
+{
+    const InsAppStatus_t *st = InsApp_Status();
+    if ((st->state != INS_ST_ALIGN) || (st->align_n == 0U))
+        return 0.0f;
+    return (float)(TelemBlocks_Tick01() - st->t_align0) * 1.0e-4f;
+}
+
+static uint8_t tv_gps_cfg_status(void)
+{
+    const GPS_CfgStatus_t st = GPS_GetConfigStatus();
+    return (uint8_t)(((uint8_t)st & TELEM_GPS_CFG_STATUS_MASK) |
+                     ((GpsNav_GetConfig()->from_pc != 0U) ? TELEM_GPS_CFG_NAV_FROM_PC : 0U) |
+                     ((st != GPS_CFG_IDLE) ? TELEM_GPS_CFG_RX_FROM_PC : 0U));
+}
+
+typedef struct {
+    SchedulerDiag_t d;
+    uint8_t imu_max_depth;
+    uint32_t t_ms;
+    uint8_t valid;
+} TvDiag_t;
+
+static const TvDiag_t *tv_diag(void)
+{
+    static TvDiag_t c;
+    const uint32_t now = HAL_GetTick();
+    if ((c.valid == 0U) || ((now - c.t_ms) >= 200U))
+    {
+        Diag_Snapshot(&c.d);
+        c.imu_max_depth = (uint8_t)((imu_queue_stats.max_depth > 255U) ? 255U : imu_queue_stats.max_depth);
+        imu_queue_stats.max_depth = 0U;
+        c.t_ms = now;
+        c.valid = 1U;
+    }
+    return &c;
 }
 
 /* ============================================================
@@ -104,6 +153,51 @@ static const char TV_DEF_TEXT[] =
 #include "telem_vars.def"
 ;
 #undef TV
+
+/* ============================================================
+ *                 DEFAULT PLAN FROM telem_sets.def
+ * ============================================================ */
+#define TV(name, expr, type, scale) #name,
+static const char *const TV_NAMES[] = {
+#include "telem_vars.def"
+};
+#undef TV
+
+typedef struct {
+    uint8_t k;
+    uint8_t flags;
+    uint16_t hz;
+    const char *names;
+} TvDefaultSet_t;
+
+typedef struct {
+    uint8_t group;
+    uint8_t rate;
+} TvDefaultRaw_t;
+
+#define T01  TV_SET_FLAG_T01
+#define CHG  TV_SET_FLAG_ON_CHANGE
+
+#define TRAW(g, rate)
+#define TSET(k, hz, fl, ...) { (k), (uint8_t)(fl), (hz), #__VA_ARGS__ },
+static const TvDefaultSet_t TV_DEFAULT_SETS[] = {
+#include "telem_sets.def"
+};
+#undef TSET
+#undef TRAW
+
+#define TSET(k, hz, fl, ...)
+#define TRAW(g, rate) { TB_GRP_##g, (rate) },
+static const TvDefaultRaw_t TV_DEFAULT_RAW[] = {
+#include "telem_sets.def"
+};
+#undef TSET
+#undef TRAW
+#undef T01
+#undef CHG
+
+#define TV_N_DEFAULT_SETS ((uint8_t)(sizeof(TV_DEFAULT_SETS) / sizeof(TV_DEFAULT_SETS[0])))
+#define TV_N_DEFAULT_RAW  ((uint8_t)(sizeof(TV_DEFAULT_RAW) / sizeof(TV_DEFAULT_RAW[0])))
 
 /* ============================================================
  *                          STATE
@@ -237,12 +331,73 @@ static uint8_t commit(void)
     return 1U;
 }
 
+static int16_t tv_find(const char *s, uint8_t len)
+{
+    for (uint16_t i = 0U; i < (uint16_t)(sizeof(TV_NAMES) / sizeof(TV_NAMES[0])); i++)
+        if ((strncmp(TV_NAMES[i], s, len) == 0) && (TV_NAMES[i][len] == '\0'))
+            return (int16_t)i;
+    return -1;
+}
+
+static uint8_t tv_parse_names(const char *s, TvSetCfg_t *c)
+{
+    c->n = 0U;
+    while (*s != '\0')
+    {
+        while ((*s == ',') || (*s == ' ') || (*s == '\t'))
+            s++;
+        const char *b = s;
+        while ((*s != '\0') && (*s != ',') && (*s != ' ') && (*s != '\t'))
+            s++;
+        if (s == b)
+            continue;
+        const int16_t id = tv_find(b, (uint8_t)(s - b));
+        if ((id < 0) || (c->n >= TV_SET_MAX_VARS))
+            return 0U;
+        c->ids[c->n++] = (uint8_t)id;
+    }
+    return (uint8_t)(c->n != 0U);
+}
+
+uint8_t TelemVars_ApplyDefaults(void)
+{
+    uint8_t ok = 1U;
+    memset(g_stage, 0, sizeof(g_stage));
+    for (uint8_t i = 0U; i < TV_N_DEFAULT_SETS; i++)
+    {
+        const TvDefaultSet_t *d = &TV_DEFAULT_SETS[i];
+        TvSetCfg_t *c = &g_stage[d->k];
+        c->flags = d->flags;
+        c->period01 = (uint16_t)(10000U / d->hz);
+        if ((tv_parse_names(d->names, c) == 0U) || (set_size(c) > TV_REC_MAX))
+        {
+            memset(c, 0, sizeof(*c));
+            ok = 0U;
+        }
+    }
+    if (commit() == 0U)
+        ok = 0U;
+
+    for (uint8_t i = 0U; i < TV_N_DEFAULT_RAW; i++)
+    {
+        const int16_t vals[3] = { (int16_t)(((uint16_t)TV_DEFAULT_RAW[i].group << 8) | TV_DEFAULT_RAW[i].rate),
+                                  (int16_t)-1, (int16_t)-1 };
+        const uint8_t flags = (uint8_t)(((i == 0U) ? TB_CFG_FLAG_CLEAR : 0U) |
+                                        ((i == (uint8_t)(TV_N_DEFAULT_RAW - 1U)) ? TB_CFG_FLAG_COMMIT : 0U));
+        if (TelemBlocks_ConfigChunk(TB_PROFILE_BLOCKS, flags, 1U, vals) == 0U)
+            ok = 0U;
+    }
+    return ok;
+}
+
 uint8_t TelemVars_Command(const int16_t *v, uint8_t n_vals)
 {
     if ((v == NULL) || (n_vals < 2U))
         return 0U;
     switch ((uint8_t)v[1])
     {
+    case TV_OP_DEFAULT:
+        return TelemVars_ApplyDefaults();
     case TV_OP_CLEAR:
         memset(g_stage, 0, sizeof(g_stage));
         return 1U;

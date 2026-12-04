@@ -11,6 +11,7 @@
 #include "IMU/accel_offset.h"
 #include "PWM/PWM.h"
 #include "RF24/rf24.h"
+#include "RF24/telem_vars.h"
 #include "TOF/tof.h"
 #include "Battery/battery.h"
 #include "Receiver/receiver.h"
@@ -135,6 +136,7 @@ void App_Init(void)
   (void)GPS_Init(&huart1);
   NRF24_BindControlSystem(&sys);
   FlightSystem_Init(&sys);
+  (void)TelemVars_ApplyDefaults();
   HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
   HAL_NVIC_SetPriority(TIM6_DAC_IRQn, 1, 0);
   HAL_TIM_Base_Start_IT(&htim6);

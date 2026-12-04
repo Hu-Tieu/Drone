@@ -24,11 +24,13 @@
 #define TV_OP_SET             2U
 #define TV_OP_ADD             3U
 #define TV_OP_COMMIT          4U
+#define TV_OP_DEFAULT         5U
 
 #define TV_SET_IDS_PER_CMD    12U
 #define TV_ADD_IDS_PER_CMD    14U
 
 void     TelemVars_Init(void);
+uint8_t  TelemVars_ApplyDefaults(void);
 uint16_t TelemVars_Count(void);
 uint16_t TelemVars_DefCrc(void);
 uint16_t TelemVars_CfgCrc(void);

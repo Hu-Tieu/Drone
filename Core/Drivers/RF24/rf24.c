@@ -44,6 +44,11 @@ uint8_t NRF24_IsRateAnglePidReceived(void)
     return g_rate_angle_pid_received;
 }
 
+uint16_t NRF24_MaxRtCount(void)
+{
+    return g_rf_max_rt_count;
+}
+
 volatile uint8_t sending = 0;
 uint16_t sequence = 0;
 
