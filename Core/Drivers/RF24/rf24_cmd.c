@@ -300,6 +300,8 @@ bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t
                                    (m == SYSTEM_MODE_DEBUG));
             if (ok != 0U)
                 ok = InsApp_Command((uint16_t)pkt.values[1], (uint16_t)pkt.values[2]);
+            if (ok != 0U)
+                TOF_SetEnabled((uint8_t)(((uint16_t)pkt.values[2] & INS_EG_FLAG_TOF_OFF) == 0U));
             g_last_pid_code = (ok != 0U) ? INS_CFG_ACK_CODE : INS_CFG_REJECT_ACK_CODE;
             g_last_pid_seq16 = (uint16_t)(pkt.sequence & 0xFFFFu);
             return (ok != 0U);

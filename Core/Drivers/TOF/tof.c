@@ -112,6 +112,64 @@ static uint8_t TOF_UpdateDistanceFromResult(long *distance)
 
 static uint32_t tof_last_event_ms = 0U;
 static uint32_t tof_retry_ms = 0U;
+
+/* ==== READ RATE STATE ==== */
+static uint8_t tof_enabled = 1U;
+static uint8_t tof_mode = TOF_MODE_FAST;
+static uint8_t tof_held = 0U;
+static uint8_t tof_drop_next = 0U;
+static uint8_t tof_fresh_wait = 0U;
+static uint32_t tof_valid_ms = 0U;
+static uint32_t tof_probe_ms = 0U;
+
+static void tof_rate_reset(uint32_t now_ms)
+{
+    tof_mode = TOF_MODE_FAST;
+    tof_held = 0U;
+    tof_drop_next = 0U;
+    tof_fresh_wait = 0U;
+    tof_valid_ms = now_ms;
+    tof_probe_ms = now_ms;
+}
+
+static uint8_t tof_read_allowed(void)
+{
+    if (tof_enabled == 0U)
+        return 0U;
+    if (tof_mode == TOF_MODE_FAST)
+        return 1U;
+    return (uint8_t)((tof_drop_next != 0U) || (tof_fresh_wait != 0U));
+}
+
+static void tof_rate_update(uint8_t ok, uint32_t now_ms)
+{
+    tof_fresh_wait = 0U;
+    if (ok != 0U)
+    {
+        tof_mode = TOF_MODE_FAST;
+        tof_valid_ms = now_ms;
+    }
+    else if ((tof_mode == TOF_MODE_FAST) && ((now_ms - tof_valid_ms) >= TOF_SLOW_AFTER_MS))
+    {
+        tof_mode = TOF_MODE_SLOW;
+        tof_probe_ms = now_ms;
+    }
+}
+
+void TOF_SetEnabled(uint8_t on)
+{
+    tof_enabled = (uint8_t)(on != 0U);
+    if (tof_enabled != 0U)
+    {
+        tof_mode = TOF_MODE_FAST;
+        tof_valid_ms = HAL_GetTick();
+    }
+}
+
+uint8_t TOF_Mode(void)
+{
+    return (tof_enabled == 0U) ? TOF_MODE_OFF : tof_mode;
+}
 static uint8_t tof_fail_count = 0U;
 static const uint16_t tof_backoff_ms[] = { TOF_STALL_TIMEOUT_MS, 1000U, 2000U, 5000U };
 
@@ -138,6 +196,7 @@ static int32_t tof_init_steps(void)
     int32_t ret;
 
     tof_last_event_ms = HAL_GetTick();
+    tof_rate_reset(tof_last_event_ms);
 
     ret = CUSTOM_RANGING_SENSOR_Init(CUSTOM_VL53L3CX);
     if (ret != BSP_ERROR_NONE)
@@ -217,6 +276,7 @@ static int32_t tof_rs_run(TofRestartStep_t step)
         if ((obj == NULL) || (obj->IsInitialized == 0U))
             return BSP_ERROR_NO_INIT;
         tof_rs_dma_err = vl53lx_tx_dma_err_count;
+        tof_rate_reset(HAL_GetTick());
         if (obj->IsRanging != 0U)
             (void)VL53LX_StopMeasurement(obj);
         obj->IsRanging = 0U;
@@ -287,6 +347,20 @@ DrvStatus_t TOF_Watchdog(uint32_t now_ms, uint8_t on_ground)
     if (tof_rs_step != TOF_RS_IDLE)
         return tof_rs_service(on_ground);
 
+    if ((tof_held != 0U) || (tof_enabled == 0U))
+    {
+        tof_last_event_ms = now_ms;
+        tof_fail_count = 0U;
+        if ((tof_held != 0U) && (tof_enabled != 0U) &&
+            ((tof_mode == TOF_MODE_FAST) || ((now_ms - tof_probe_ms) >= TOF_SLOW_PERIOD_MS)))
+        {
+            tof_drop_next = 1U;
+            tof_probe_ms = now_ms;
+            Scheduler_SetFlagFromISR(FLAG_VL53CX_IRQ);
+        }
+        return DRV_OK;
+    }
+
     if ((now_ms - tof_last_event_ms) < TOF_STALL_TIMEOUT_MS)
     {
         tof_fail_count = 0U;
@@ -318,15 +392,32 @@ DrvStatus_t TOF_Read(long *distance, uint8_t *valid)
     if ((tof_rs_step != TOF_RS_IDLE) && (tof_rs_step != TOF_RS_VERIFY))
         return DRV_ERR_BUSY;
 
+    const uint32_t now_ms = HAL_GetTick();
+    if (tof_read_allowed() == 0U)
+    {
+        tof_held = 1U;
+        tof_last_event_ms = now_ms;
+        return DRV_ERR_BUSY;
+    }
+
     const int32_t ret = CUSTOM_RANGING_SENSOR_GetDistance(CUSTOM_VL53L3CX, &Result);
     if (ret == BSP_ERROR_BUSY)
         return DRV_ERR_BUSY;
 
-    tof_last_event_ms = HAL_GetTick();
+    tof_held = 0U;
+    tof_last_event_ms = now_ms;
     if (ret != BSP_ERROR_NONE)
         return tof_drv(ret);
 
+    if (tof_drop_next != 0U)
+    {
+        tof_drop_next = 0U;
+        tof_fresh_wait = 1U;
+        return DRV_ERR_BUSY;
+    }
+
     const uint8_t ok = TOF_UpdateDistanceFromResult(distance);
+    tof_rate_update(ok, now_ms);
     if (valid != NULL)
         *valid = ok;
     return DRV_OK;

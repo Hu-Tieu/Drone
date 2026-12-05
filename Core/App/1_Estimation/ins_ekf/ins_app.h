@@ -42,6 +42,7 @@
 #define INS_EG_FLAG_ENABLE       0x0002U
 #define INS_EG_FLAG_CF_ONLY      0x0004U
 #define INS_EG_FLAG_ALT          0x0008U
+#define INS_EG_FLAG_TOF_OFF      0x0010U
 
 #define INS_USE_GPS_MEAS         0x0006U
 #define INS_APP_MASK_NOGPS       0x07F8U

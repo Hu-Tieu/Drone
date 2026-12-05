@@ -14,6 +14,7 @@
 #include "IMU/imu.h"
 #include "PWM/PWM.h"
 #include "GPS/gps.h"
+#include "TOF/tof.h"
 #include <string.h>
 
 extern ControlSystem_t sys;
