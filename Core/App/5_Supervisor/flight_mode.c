@@ -123,7 +123,8 @@ void FlightMode_HandleRequest(ControlSystem_t *sys, SystemMode_t requested_mode)
         mode = requested_mode;
     }
 
-    if ((is_armed(mode) != 0U) && (is_armed(previous_mode) == 0U))
+    if (((is_armed(mode) != 0U) && (is_armed(previous_mode) == 0U)) ||
+        (mode == SYSTEM_MODE_DEBUG) || (mode == SYSTEM_MODE_TEST))
         ArmCheck_Consume();
 
     if (mode != previous_mode)

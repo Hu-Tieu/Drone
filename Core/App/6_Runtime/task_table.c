@@ -234,8 +234,11 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
 
         {
             float gyro_mean[3];
-            InsApp_OnAccel(&sys->sensor.imu, t_imu01,
-                           (uint8_t)(FlightMode_Get() == SYSTEM_MODE_SAFETY),
+            const SystemMode_t m_ins = FlightMode_Get();
+            const uint8_t motors_off = (uint8_t)((m_ins == SYSTEM_MODE_SAFETY) ||
+                                                 ((m_ins == SYSTEM_MODE_DEBUG) &&
+                                                  ((DebugMode_Flags() & DEBUG_FLAG_SPINNING) == 0U)));
+            InsApp_OnAccel(&sys->sensor.imu, t_imu01, motors_off,
                            GroundDetector_IsOnGround(), gyro_mean);
             TelemBlocks_OnAccel(&sys->sensor.imu, t_imu01, gyro_mean);
             AttSrc_OnInsSample(&sys->att_src, &sys->state);
