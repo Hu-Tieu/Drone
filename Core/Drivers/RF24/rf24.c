@@ -34,6 +34,33 @@ uint16_t NRF24_MaxRtCount(void)
 volatile uint8_t sending = 0;
 uint16_t sequence = 0;
 
+/* ==== TX FRAME TIMING ==== */
+static uint32_t g_tx_t0_cyc = 0U;
+static uint32_t g_tx_last_start_cyc = 0U;
+static uint16_t g_tx_max_us = 0U;
+static uint16_t g_tx_max_win = 0U;
+static uint32_t g_tx_win_ms = 0U;
+
+uint16_t NRF24_TxMaxUs(void)
+{
+    return g_tx_max_us;
+}
+
+static void rf24_tx_done(void)
+{
+    const uint32_t us = (DWT->CYCCNT - g_tx_t0_cyc) / (SystemCoreClock / 1000000U);
+    const uint16_t u = (us > 0xFFFFU) ? 0xFFFFU : (uint16_t)us;
+    if (u > g_tx_max_win)
+        g_tx_max_win = u;
+    const uint32_t now = HAL_GetTick();
+    if ((now - g_tx_win_ms) >= 1000U)
+    {
+        g_tx_max_us = g_tx_max_win;
+        g_tx_max_win = 0U;
+        g_tx_win_ms = now;
+    }
+}
+
 #define RF24_TX_STUCK_TIMEOUT_MS   500U
 #define RF24_CMD_CHUNK0_LEN        32U
 #define RF24_CMD_CHUNK1_LEN        10U
@@ -279,7 +306,7 @@ DrvStatus_t NRF24_Init(void)
 
     writeReg(REG_RX_PW_P0,32);
 
-    writeReg(REG_SETUP_RETR,0xff);
+    writeReg(REG_SETUP_RETR,0x1F);
 
     writeReg(REG_STATUS,0x70);
 
@@ -477,6 +504,8 @@ DrvStatus_t NRF24_Send(void)
     }
 
     g_rf24_tx_started_at_ms = HAL_GetTick();
+    g_tx_t0_cyc = DWT->CYCCNT;
+    g_tx_last_start_cyc = g_tx_t0_cyc;
     sending = 1;
     return rf24_dma_start(0U);
 }
@@ -560,5 +589,18 @@ void NRF24_IRQHandler(void)
     {
         RF24_CE_LOW();
         sending = 0;
+        rf24_tx_done();
     }
+}
+
+void NRF24_ChainSend(void)
+{
+#if RF24_CHAIN_SEND
+    if (sending != 0U)
+        return;
+    const uint32_t min_cyc = RF24_SEND_MIN_PERIOD_US * (SystemCoreClock / 1000000U);
+    if ((DWT->CYCCNT - g_tx_last_start_cyc) < min_cyc)
+        return;
+    (void)NRF24_Send();
+#endif
 }

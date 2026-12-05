@@ -344,6 +344,7 @@ static void handle_vbat_full(SchedulerContext_t *ctx) {
 static void handle_rf24(SchedulerContext_t *ctx) {
     (void)ctx;
     NRF24_IRQHandler();
+    NRF24_ChainSend();
 }
 
 static void handle_receiver(SchedulerContext_t *ctx) {

@@ -32,6 +32,9 @@
 #define REG_EN_AA           0x01
 #define REG_EN_RXADDR       0x02
 #define REG_SETUP_AW        0x03
+#define RF24_CHAIN_SEND          1
+#define RF24_SEND_MIN_PERIOD_US  1250U
+
 #define REG_SETUP_RETR      0x04
 #define REG_RF_CH           0x05
 #define REG_RF_SETUP        0x06
@@ -747,5 +750,7 @@ void NRF24_BindControlSystem(ControlSystem_t *sys);
 bool NRF24_ApplyRxCommand(ControlSystem_t *sys, const uint8_t *payload, uint16_t length);
 uint8_t NRF24_IsRateAnglePidReceived(void);
 uint16_t NRF24_MaxRtCount(void);
+uint16_t NRF24_TxMaxUs(void);
+void NRF24_ChainSend(void);
 
 #endif
