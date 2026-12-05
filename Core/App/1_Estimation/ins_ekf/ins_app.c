@@ -104,7 +104,8 @@ static void nav_service(uint32_t t01, uint8_t motors_off)
     }
     if (!g_st.nav_gps || g_st.nav_fallback || !running())
         return;
-    const uint32_t lost = g_st.has_gps_good ? (t01 - g_st.t_gps_good) : 0xFFFFFFFFU;
+    const int32_t age = (int32_t)(t01 - g_st.t_gps_good);
+    const uint32_t lost = g_st.has_gps_good ? ((age > 0) ? (uint32_t)age : 0U) : 0xFFFFFFFFU;
     if (lost <= INS_APP_GPS_LOST_T01)
         return;
     g_st.use_mask = (uint16_t)(g_st.use_mask_cmd & (uint16_t)~INS_USE_GPS_MEAS);
