@@ -1,5 +1,5 @@
-#ifndef APP_1_ESTIMATION_INS_QUAT_H_
-#define APP_1_ESTIMATION_INS_QUAT_H_
+#ifndef APP_LIB_QUAT_H_
+#define APP_LIB_QUAT_H_
 
 #include <math.h>
 

@@ -4,8 +4,8 @@
 #include "main.h"
 #include "1_Estimation/sensor_prefilter.h"
 #include "6_Runtime/task_table.h"
-#include "1_Estimation/ins_app.h"
-#include "1_Estimation/ins_quat.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
+#include "Lib/quat.h"
 #include <string.h>
 
 /* ============================================================

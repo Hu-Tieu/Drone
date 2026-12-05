@@ -8,7 +8,7 @@
 #include "5_Supervisor/health.h"
 #include "5_Supervisor/fault_report.h"
 #include "5_Supervisor/rc_failsafe.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 #include "3_Control/position_hold.h"
 #include "Receiver/receiver.h"
 #include "IMU/imu.h"

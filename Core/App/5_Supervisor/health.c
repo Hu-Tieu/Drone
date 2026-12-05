@@ -8,7 +8,7 @@
 #include "5_Supervisor/ground_detector.h"
 #include "5_Supervisor/rc_failsafe.h"
 #include "IMU/imu.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 #include "flight_system.h"
 
 /* ============================================================

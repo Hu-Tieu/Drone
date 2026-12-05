@@ -1,6 +1,6 @@
 #pragma GCC optimize ("fp-contract=off")
 #include "ins_ekf.h"
-#include "ins_quat.h"
+#include "Lib/quat.h"
 #include <string.h>
 #include <math.h>
 

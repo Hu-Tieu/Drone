@@ -5,8 +5,8 @@
 #include "flight_system.h"
 #include "telem_fields.h"
 #include "TOF/tof.h"
-#include "1_Estimation/ins_ekf.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_ekf.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 
 /* ============================================================
  *                 FIELD TELEMETRY: LAYOUT

@@ -208,26 +208,6 @@ typedef struct {
 #define BMP388_LEN 6
 #define BMP388_OFFSET (BMX160_OFFSET + BMX160_LEN)
 #define BMX160_REG_ERR 0x02
-/* ============================================================
- *                         MAG CALIB
- * ============================================================ */
-
-#define MAG_OX -0.96454115f
-#define MAG_OY 7.44533754f
-#define MAG_OZ 37.89715031f
-
-#define MAG_M11 1.0f
-#define MAG_M12 0.0f
-#define MAG_M13 0.0f
-
-#define MAG_M21 0.0f
-#define MAG_M22 1.0f
-#define MAG_M23 0.0f
-
-#define MAG_M31 0.0f
-#define MAG_M32 0.0f
-#define MAG_M33 1.0f
-
 #define MAG_CAL_N_VALUES      12U
 #define MAG_CAL_OFFSET_SCALE  100.0f
 #define MAG_CAL_MATRIX_SCALE  10000.0f

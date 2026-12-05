@@ -7,7 +7,7 @@
 #include "5_Supervisor/battery_monitor.h"
 #include "5_Supervisor/health.h"
 #include "flight_system.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 #include "RF24/rf24.h"
 #include "Receiver/receiver.h"
 

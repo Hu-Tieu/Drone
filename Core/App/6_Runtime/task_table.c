@@ -15,7 +15,7 @@
 #include "5_Supervisor/arm_check.h"
 #include "5_Supervisor/health.h"
 #include "5_Supervisor/battery_monitor.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 #include <string.h>
 #include <math.h>
 

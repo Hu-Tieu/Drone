@@ -17,7 +17,7 @@
 #include "1_Estimation/attitude_estimator.h"
 #include "1_Estimation/altitude_estimator.h"
 #include "1_Estimation/gps_navigation.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 #include "1_Estimation/attitude_source.h"
 #include "1_Estimation/altitude_source.h"
 

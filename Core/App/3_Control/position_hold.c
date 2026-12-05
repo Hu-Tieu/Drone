@@ -4,7 +4,7 @@
 #include "3_Control/position_hold.h"
 #include "flight_system.h"
 #include "Lib/math_utils.h"
-#include "1_Estimation/ins_app.h"
+#include "1_Estimation/ins_ekf/ins_app.h"
 #include "Config/flight_params.h"
 #include "5_Supervisor/flight_mode.h"
 #include "Receiver/receiver.h"

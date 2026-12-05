@@ -61,4 +61,24 @@
 #define B_COEFF                 0.007846454313235452
 #define C_COEFF                 0.001f
 
+/* ============================================================
+ *                  Magnetometer Calibration
+ * ============================================================ */
+
+#define MAG_OX -0.96454115f
+#define MAG_OY 7.44533754f
+#define MAG_OZ 37.89715031f
+
+#define MAG_M11 1.0f
+#define MAG_M12 0.0f
+#define MAG_M13 0.0f
+
+#define MAG_M21 0.0f
+#define MAG_M22 1.0f
+#define MAG_M23 0.0f
+
+#define MAG_M31 0.0f
+#define MAG_M32 0.0f
+#define MAG_M33 1.0f
+
 #endif

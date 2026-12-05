@@ -1,4 +1,5 @@
 #include "imu.h"
+#include "Config/vehicle_params.h"
 #include "accel_offset.h"
 #include "i2c.h"
 #include "6_Runtime/scheduler.h"
