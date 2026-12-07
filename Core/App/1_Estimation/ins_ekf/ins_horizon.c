@@ -126,9 +126,8 @@ void InsHz_PushMeas(InsHz_t *h, uint8_t kind, uint32_t t_meas, const float *z, u
     InsMeasItem_t *m = &h->q[h->nq++];
     m->kind = kind;
     m->t = t_meas;
-    m->z[0] = m->z[1] = m->z[2] = 0.0f;
-    for (uint8_t i = 0; i < nz && i < 3U; i++)
-        m->z[i] = z[i];
+    for (uint8_t i = 0; i < INS_MEAS_NZ; i++)
+        m->z[i] = (i < nz) ? z[i] : 0.0f;
 }
 
 /* ============================================================
@@ -306,7 +305,7 @@ static void step_fuse_one(InsHz_t *h)
             if (m->kind == INS_TOF && !e->has_gnd)
                 gnd_init(e, m->z[0]);
             InsUpd_t u[3];
-            if (m->kind == INS_TOF && e->gnd && e->cfg->use_zupt && m->z[0] < e->cfg->tof_gnd_max)
+            if (m->kind == INS_TOF && e->gnd && e->fly && e->cfg->use_zupt && m->z[0] < e->cfg->tof_gnd_max)
             {
                 const float zg[3] = { e->cfg->sig_zupt_gnd, 0.0f, 0.0f };
                 const uint8_t ng = InsEkf_Fuse(e, INS_ZUPT, zg, u);
@@ -404,16 +403,18 @@ void InsHz_SetOrigin(InsHz_t *h, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm
     h->has_origin = 1U;
 }
 
-void InsHz_PushGps(InsHz_t *h, uint32_t t_rx, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm, const float vel[3])
+void InsHz_PushGps(InsHz_t *h, uint32_t t_rx, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm, const float vel[3],
+                   float s_acc, float h_acc)
 {
     const uint32_t t_meas = t_rx - h->gps_delay;
     if (!h->has_origin)
         InsHz_SetOrigin(h, lat_e7, lon_e7, hmsl_mm);
-    const float ned[3] = { (float)(lat_e7 - h->lat0) * h->k_n,
-                           (float)(lon_e7 - h->lon0) * h->k_e,
-                           -(float)(hmsl_mm - h->h0) * 1e-3f };
-    InsHz_PushMeas(h, INS_GV, t_meas, vel, 3U);
-    InsHz_PushMeas(h, INS_GP, t_meas, ned, 3U);
+    const float gv[4] = { vel[0], vel[1], vel[2], s_acc };
+    const float gp[4] = { (float)(lat_e7 - h->lat0) * h->k_n,
+                          (float)(lon_e7 - h->lon0) * h->k_e,
+                          -(float)(hmsl_mm - h->h0) * 1e-3f, h_acc };
+    InsHz_PushMeas(h, INS_GV, t_meas, gv, 4U);
+    InsHz_PushMeas(h, INS_GP, t_meas, gp, 4U);
 }
 
 float InsHz_BaroAlt(float p, float p0)
@@ -447,9 +448,10 @@ void InsHz_PushBaro(InsHz_t *h, uint32_t t, float pressure_pa)
     InsHz_PushMeas(h, INS_BARO, tm, &alt, 1U);
 }
 
-void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3])
+void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3], float motor)
 {
-    InsHz_PushMeas(h, INS_MAG, t, m, 3U);
+    const float z[4] = { m[0], m[1], m[2], motor };
+    InsHz_PushMeas(h, INS_MAG, t, z, 4U);
 }
 
 void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m, float sig_m)

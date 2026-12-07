@@ -14,6 +14,7 @@
 #define INS_BARO_AVG_N        5U
 #define INS_IMU_BUF           64U
 #define INS_MEAS_Q            32U
+#define INS_MEAS_NZ           4U
 
 #define INS_STAT_N            100U
 #define INS_STAT_GYRO_STD     (0.5f * INS_PI / 180.0f)
@@ -21,7 +22,7 @@
 #define INS_ZARU_BLOCKS       2U
 #define INS_GRAV_N            20U
 
-#define INS_CKPT_VER          2U
+#define INS_CKPT_VER          3U
 #define INS_CKPT_MAX          1800U
 
 #define INS_MO_OFF            0x01U
@@ -37,7 +38,7 @@ typedef struct {
 typedef struct {
     uint8_t kind;
     uint32_t t;
-    float z[3];
+    float z[INS_MEAS_NZ];
 } InsMeasItem_t;
 
 typedef struct {
@@ -130,9 +131,10 @@ uint8_t InsHz_Service(InsHz_t *h);
 void InsHz_SetStatG(InsHz_t *h, float g);
 void InsHz_PushMeas(InsHz_t *h, uint8_t kind, uint32_t t_meas, const float *z, uint8_t nz);
 void InsHz_SetOrigin(InsHz_t *h, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm);
-void InsHz_PushGps(InsHz_t *h, uint32_t t_rx, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm, const float vel[3]);
+void InsHz_PushGps(InsHz_t *h, uint32_t t_rx, int32_t lat_e7, int32_t lon_e7, int32_t hmsl_mm, const float vel[3],
+                   float s_acc, float h_acc);
 void InsHz_PushBaro(InsHz_t *h, uint32_t t, float pressure_pa);
-void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3]);
+void InsHz_PushMag(InsHz_t *h, uint32_t t, const float m[3], float motor);
 void InsHz_PushTof(InsHz_t *h, uint32_t t, float dist_m, float sig_m);
 void InsHz_Output(const InsHz_t *h, InsNom_t *out, uint32_t *t_out);
 float InsHz_BaroAlt(float p, float p0);

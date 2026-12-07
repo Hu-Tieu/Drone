@@ -16,7 +16,7 @@ void InsCfg_Default(InsCfg_t *c)
     c->r_b[0] = 0.08f; c->r_b[1] = -0.05f; c->r_b[2] = -0.14f;
     c->r_t[0] = 0.0f; c->r_t[1] = 0.0f; c->r_t[2] = 0.06f;
     c->mag_decl = -1.0f * DEG2RAD;
-    c->gps_delay_s = 0.20f;
+    c->gps_delay_s = 0.11f;
 
     c->use_bgps = 1U;
     c->use_bbaro = 1U;
@@ -30,16 +30,19 @@ void InsCfg_Default(InsCfg_t *c)
     c->use_grav = 1U;
 
     c->arw_g[0] = 9.4e-5f;   c->arw_g[1] = 10.3e-5f;  c->arw_g[2] = 8.4e-5f;
-    c->vrw_a[0] = 1.16e-3f;  c->vrw_a[1] = 1.07e-3f;  c->vrw_a[2] = 1.26e-3f;
+    c->vrw_a[0] = 5.8e-2f;   c->vrw_a[1] = 5.35e-2f;  c->vrw_a[2] = 6.3e-2f;
     c->vrw_a_fly[0] = 5.8e-2f; c->vrw_a_fly[1] = 5.35e-2f; c->vrw_a_fly[2] = 6.3e-2f;
     c->rw_bg[0] = 4.8e-5f;   c->rw_bg[1] = 4.8e-5f;   c->rw_bg[2] = 1.9e-6f;
-    c->rw_ba[0] = 9e-5f;     c->rw_ba[1] = 9e-5f;     c->rw_ba[2] = 9e-4f;
+    c->rw_ba[0] = 9e-5f;     c->rw_ba[1] = 9e-5f;     c->rw_ba[2] = 5e-3f;
     c->gm_sig_gps[0] = 1.0f; c->gm_sig_gps[1] = 1.1f; c->gm_sig_gps[2] = 1.8f;
     c->gm_tau_gps[0] = 100.0f; c->gm_tau_gps[1] = 70.0f; c->gm_tau_gps[2] = 96.0f;
     c->rw_bbaro = 0.045f;
 
-    c->sig_gv[0] = 0.035f; c->sig_gv[1] = 0.039f; c->sig_gv[2] = 0.065f;
+    c->sig_gv[0] = 0.070f; c->sig_gv[1] = 0.078f; c->sig_gv[2] = 0.130f;
+    c->gv_sacc_k = 0.6f;
+    c->gv_sacc0 = 0.2f;
     c->sig_gp_bgps[0] = 0.05f; c->sig_gp_bgps[1] = 0.05f; c->sig_gp_bgps[2] = 0.05f;
+    c->gp_hacc_k = 0.0f;
     c->sig_baro_ground = 0.17f;
     c->baro_var_pa2[0] = 61.7f; c->baro_var_pa2[1] = -20.5f; c->baro_var_pa2[2] = 3.36f;
     c->baro_m_per_pa = 0.084f;
@@ -298,6 +301,19 @@ static float tof_sigma(const InsCfg_t *c, float r, float sd)
     return (s > c->tof_sig_min) ? s : c->tof_sig_min;
 }
 
+static float gv_var(const InsCfg_t *c, int i, float s_acc)
+{
+    const float d = s_acc - c->gv_sacc0;
+    const float a = (d > 0.0f) ? c->gv_sacc_k * d : 0.0f;
+    return c->sig_gv[i] * c->sig_gv[i] + a * a;
+}
+
+static float gp_var_extra(const InsCfg_t *c, float h_acc)
+{
+    const float a = c->gp_hacc_k * h_acc;
+    return a * a;
+}
+
 uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3], float H[3][INS_N], float r[3])
 {
     const InsCfg_t *c = e->cfg;
@@ -329,7 +345,7 @@ uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3],
                 H[i][INS_IA + j] = -M[i][j];
                 H[i][INS_IBG + j] = N[i][j];
             }
-            r[i] = c->sig_gv[i] * c->sig_gv[i];
+            r[i] = gv_var(c, i, z[3]);
         }
         return 3U;
     }
@@ -346,7 +362,7 @@ uint8_t InsEkf_Eval(const InsEkf_t *e, uint8_t kind, const float *z, float y[3],
             for (int j = 0; j < 3; j++)
                 H[i][INS_IA + j] = -M[i][j];
             const float s = c->use_bgps ? c->sig_gp_bgps[i] : c->gm_sig_gps[i];
-            r[i] = s * s;
+            r[i] = s * s + gp_var_extra(c, z[3]);
         }
         return 3U;
     }
@@ -526,6 +542,30 @@ static uint16_t reset_run_max(uint8_t kind)
     }
 }
 
+/* ============================================================
+ *                      MAG FIELD CHECK
+ * ============================================================ */
+float InsEkf_MagMotor(float duty, float vbat)
+{
+    const float u = duty * vbat / INS_MAG_MOT_V;
+    return (u > 0.0f) ? powf(u, INS_MAG_MOT_N) : 0.0f;
+}
+
+uint8_t InsEkf_MagFieldOk(const InsEkf_t *e, const float z[4])
+{
+    const float m[3] = { z[0] - INS_MAG_MOT_X * z[3],
+                         z[1] - INS_MAG_MOT_Y * z[3],
+                         z[2] - INS_MAG_MOT_Z * z[3] };
+    float R[3][3], b[3];
+    ins_qrot(e->x.q, R);
+    ins_mat_vec(R, m, b);
+    const float n = sqrtf(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    if (!(n >= INS_MAG_NORM_MIN && n <= INS_MAG_NORM_MAX))
+        return 0U;
+    const float inc = atan2f(b[2], sqrtf(b[0] * b[0] + b[1] * b[1]));
+    return (uint8_t)(fabsf(inc - INS_MAG_INC_REF) <= INS_MAG_INC_DEV);
+}
+
 uint8_t InsEkf_Fuse(InsEkf_t *e, uint8_t kind, const float *z, InsUpd_t out[3])
 {
     float y[3], H[3][INS_N], r[3];
@@ -550,6 +590,11 @@ uint8_t InsEkf_Fuse(InsEkf_t *e, uint8_t kind, const float *z, InsUpd_t out[3])
     }
     if (bad)
     {
+        if (kind == INS_MAG && !InsEkf_MagFieldOk(e, z))
+        {
+            e->reject_run[kind] = 0U;
+            return m;
+        }
         e->reject_run[kind]++;
         const uint16_t mx = reset_run_max(kind);
         if (mx != 0U && e->reject_run[kind] >= mx)
@@ -606,7 +651,7 @@ void InsEkf_ResetFor(InsEkf_t *e, uint8_t kind, const float *z)
         for (int i = 0; i < 3; i++)
         {
             x->v[i] = z[i] - u[i];
-            var[i] = (2.0f * c->sig_gv[i]) * (2.0f * c->sig_gv[i]);
+            var[i] = 4.0f * gv_var(c, i, z[3]);
         }
         reset_block(e, INS_IV, 3, var);
         break;
@@ -617,7 +662,7 @@ void InsEkf_ResetFor(InsEkf_t *e, uint8_t kind, const float *z)
         {
             x->p[i] = z[i] - u[i] - x->bgps[i];
             var[i] = c->sig_gp_bgps[i] * c->sig_gp_bgps[i]
-                   + (c->use_bgps ? 0.0f : c->gm_sig_gps[i] * c->gm_sig_gps[i]);
+                   + (c->use_bgps ? 0.0f : c->gm_sig_gps[i] * c->gm_sig_gps[i]) + gp_var_extra(c, z[3]);
         }
         reset_block(e, INS_IP, 3, var);
         break;

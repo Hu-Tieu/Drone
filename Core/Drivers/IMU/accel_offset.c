@@ -1,6 +1,9 @@
 #include "accel_offset.h"
+#include "Config/vehicle_params.h"
 
-static volatile float g_accel_offset[3] = { 0.0f, 0.0f, 0.0f };
+static volatile float g_accel_offset[3] = {
+    ACCEL_OFFSET_X_DEFAULT, ACCEL_OFFSET_Y_DEFAULT, ACCEL_OFFSET_Z_DEFAULT
+};
 static volatile uint8_t g_accel_offset_valid = 0U;
 static volatile float g_trim_roll = 0.0f;
 static volatile float g_trim_pitch = 0.0f;

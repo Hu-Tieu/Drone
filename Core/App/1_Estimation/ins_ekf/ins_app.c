@@ -369,7 +369,7 @@ uint8_t InsApp_NavFallback(void)
     return g_st.nav_fallback;
 }
 
-void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)
+void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01, float duty, float vbat)
 {
     if (!use_kind(INS_MAG) || g_st.state == INS_ST_OFF)
         return;
@@ -391,7 +391,7 @@ void InsApp_OnMag(const IMU_Data_t *imu, uint32_t t01)
         return;
     }
     g_st.t_in[INS_IN_MAG] = t01;
-    InsHz_PushMag(&g_hz, t01, m);
+    InsHz_PushMag(&g_hz, t01, m, InsEkf_MagMotor(duty, vbat));
 }
 
 void InsApp_OnBaro(float pressure_pa, uint32_t t01)
@@ -421,7 +421,8 @@ void InsApp_OnGps(const GPS_Data_t *g, uint32_t t01)
                          (float)((double)vel_mm(g->vel_e_mm_s, qn) * 1e-3),
                          (float)((double)vel_mm(g->vel_d_mm_s, qn) * 1e-3) };
     g_st.t_in[INS_IN_GPS] = t01;
-    InsHz_PushGps(&g_hz, t01, g->lat_e7, g->lon_e7, g->hmsl_mm, v);
+    InsHz_PushGps(&g_hz, t01, g->lat_e7, g->lon_e7, g->hmsl_mm, v,
+                  (float)g->s_acc_mm_s * 1e-3f, (float)g->h_acc_mm * 1e-3f);
 }
 
 void InsApp_OnTof(int16_t distance_mm, uint16_t sigma_x10, uint8_t valid, uint32_t t01)

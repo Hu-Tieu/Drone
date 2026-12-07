@@ -39,6 +39,25 @@ static uint8_t tv_alt_source(void)
     return (sys.alt_src.src == ALT_SRC_INS) ? (uint8_t)TELEM_ALT_SOURCE_INS : (uint8_t)sys.alt_est.source;
 }
 
+static uint8_t tv_fil_ins(void)
+{
+    return (uint8_t)((sys.att_src.src == ATT_SRC_INS) && (InsApp_Status()->state == INS_ST_RUN));
+}
+
+static float tv_fil_rate(uint8_t i)
+{
+    const float imu[3] = { sys.sensor.imu.gx, sys.sensor.imu.gy, sys.sensor.imu.gz };
+    const float cf[3] = { sys.state.omega_body.x, sys.state.omega_body.y, sys.state.omega_body.z };
+    return (tv_fil_ins() != 0U) ? (imu[i] - InsApp_Horizon()->ekf.x.bg[i]) : cf[i];
+}
+
+static float tv_fil_acc(uint8_t i)
+{
+    const float imu[3] = { sys.sensor.imu.ax, sys.sensor.imu.ay, sys.sensor.imu.az };
+    const float cf[3] = { sys.state.accel_body.x, sys.state.accel_body.y, sys.state.accel_body.z };
+    return (tv_fil_ins() != 0U) ? (imu[i] + InsApp_Horizon()->ekf.x.ba[i]) : cf[i];
+}
+
 static float tv_ekf_align_s(void)
 {
     const InsAppStatus_t *st = InsApp_Status();

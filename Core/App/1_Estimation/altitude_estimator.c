@@ -76,6 +76,17 @@ static void alt_est_reanchor(AltitudeEstimator_t *e, float h_new, uint32_t now)
     e->reanchor_count++;
 }
 
+static void alt_est_reanchor_baro(AltitudeEstimator_t *e)
+{
+    const float h_new = e->baro_height + e->baro_offset;
+    e->reset_delta += h_new - e->h;
+    e->h = h_new;
+    e->v = 0.0f;
+    e->accel_bias = 0.0f;
+    e->corr_left_s = 0.0f;
+    e->reanchor_count++;
+}
+
 static void alt_est_correct(AltitudeEstimator_t *e, float h_meas, float tau, float dt_meas)
 {
     dt_meas = clampf(dt_meas, 0.0f, tau / 3.0f);
@@ -204,13 +215,15 @@ void AltEst_Update(ControlSystem_t *sys)
     /* ============================================================
      *                    2b. Kiem tra hop ly
      * ============================================================ */
-    if ((e->initialized != 0U) &&
-        ((e->h < ALT_EST_H_MIN_M) || (fabsf(e->v) > ALT_EST_V_MAX_M_S)))
+    const uint8_t tof_ref = (uint8_t)((e->tof_height_ms != 0U) && ((now - e->tof_height_ms) <= 300U));
+    const uint8_t baro_ref = (uint8_t)((e->baro_offset_valid != 0U) && (baro_fresh != 0U));
+    const uint8_t h_low = (uint8_t)((e->h < ALT_EST_H_MIN_M) && ((tof_ref != 0U) || (baro_ref == 0U)));
+    if ((e->initialized != 0U) && ((h_low != 0U) || (fabsf(e->v) > ALT_EST_V_MAX_M_S)))
     {
-        if ((e->tof_height_ms != 0U) && ((now - e->tof_height_ms) <= 300U))
+        if (tof_ref != 0U)
             alt_est_reanchor(e, e->tof_height, now);
-        else if ((e->baro_offset_valid != 0U) && (baro_fresh != 0U))
-            alt_est_reanchor(e, e->baro_height + e->baro_offset, now);
+        else if (baro_ref != 0U)
+            alt_est_reanchor_baro(e);
         else
         {
             e->initialized = 0U;

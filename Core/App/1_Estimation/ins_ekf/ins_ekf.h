@@ -35,6 +35,17 @@
 #define INS_RESET_RUN_ZUPT  4U
 #define INS_RESET_RUN_GRAV  50U
 
+/* ==== MAG FIELD CHECK ==== */
+#define INS_MAG_NORM_MIN  33.0f
+#define INS_MAG_NORM_MAX  52.0f
+#define INS_MAG_INC_REF   (3.0f * INS_PI / 180.0f)
+#define INS_MAG_INC_DEV   (13.0f * INS_PI / 180.0f)
+#define INS_MAG_MOT_X     2.60f
+#define INS_MAG_MOT_Y     (-3.09f)
+#define INS_MAG_MOT_Z     9.68f
+#define INS_MAG_MOT_N     2.38f
+#define INS_MAG_MOT_V     5.0f
+
 #define INS_GAP_ACC_SIG  2.0f
 #define INS_GAP_GYR_SIG  0.5f
 
@@ -66,7 +77,10 @@ typedef struct {
     float rw_bbaro;
 
     float sig_gv[3];
+    float gv_sacc_k;
+    float gv_sacc0;
     float sig_gp_bgps[3];
+    float gp_hacc_k;
     float sig_baro_ground;
     float baro_var_pa2[3];
     float baro_m_per_pa;
@@ -140,6 +154,8 @@ typedef struct {
 } InsEkf_t;
 
 void InsCfg_Default(InsCfg_t *c);
+float InsEkf_MagMotor(float duty, float vbat);
+uint8_t InsEkf_MagFieldOk(const InsEkf_t *e, const float z[4]);
 void InsCfg_P0Diag(const InsCfg_t *c, uint8_t has_mag, float out[INS_N]);
 float InsCfg_RBaro(const InsCfg_t *c, uint8_t has_duty, float duty);
 

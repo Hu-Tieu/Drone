@@ -318,7 +318,9 @@ static void gyro_process_sample(ControlSystem_t *sys, uint8_t imu_mode) {
     {
         DebugMode_MagSample();
         TelemBlocks_OnMag(&sys->sensor.imu, t_imu01);
-        InsApp_OnMag(&sys->sensor.imu, t_imu01);
+        InsApp_OnMag(&sys->sensor.imu, t_imu01,
+                     0.25f * (sys->signals.u_esc.fl + sys->signals.u_esc.fr + sys->signals.u_esc.bl + sys->signals.u_esc.br),
+                     sys->sensor.battery);
         Prefilter_Mag(&sys->sensor, &sys->state, &sys->mag_lpf);
         Attitude_Update(&sys->state, &sys->estimator, MAG_ANGLE);
         AttSrc_Apply(&sys->att_src, &sys->state, &sys->estimator, 0.0f);
