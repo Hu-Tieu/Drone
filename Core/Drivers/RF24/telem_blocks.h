@@ -30,6 +30,7 @@
 #define TB_GRP_GPS_POS           35U
 #define TB_GRP_GPS_VEL           36U
 #define TB_GRP_TOF               37U
+#define TB_GRP_GPS_COV           38U
 #define TB_GRP_STAT              39U
 #define TB_GRP_EKF_INNOV         40U
 #define TB_GRP_EKF_ST1           41U
@@ -46,6 +47,8 @@
 #define TB_IMU_GYRO_SCALE        2000.0f
 #define TB_MAG_SCALE             100.0f
 #define TB_TEMP_SCALE            100.0f
+#define TB_GPS_RHO_SCALE         100.0f
+#define TB_GPS_SIG_INVALID       65535U
 
 #define TB_IMU_QUEUE             16U
 #define TB_INNOV_QUEUE           32U
@@ -98,6 +101,17 @@ typedef struct __attribute__((packed))
     uint8_t  num_sv;
     uint8_t  fix;
 } TbGpsVel_t;
+
+typedef struct __attribute__((packed))
+{
+    uint16_t t01;
+    uint32_t itow_ms;
+    uint16_t pos_sig_mm[3];
+    uint16_t vel_sig_mm_s[3];
+    int8_t   pos_rho[3];
+    int8_t   vel_rho[3];
+    uint8_t  valid;
+} TbGpsCov_t;
 
 typedef struct __attribute__((packed))
 {
@@ -230,6 +244,7 @@ _Static_assert(sizeof(TbMag_t) == 16, "TbMag size");
 _Static_assert(sizeof(TbBaro_t) == 8, "TbBaro size");
 _Static_assert(sizeof(TbGpsPos_t) == 19, "TbGpsPos size");
 _Static_assert(sizeof(TbGpsVel_t) == 19, "TbGpsVel size");
+_Static_assert(sizeof(TbGpsCov_t) == 25, "TbGpsCov size");
 _Static_assert(sizeof(TbTof_t) == 14, "TbTof size");
 _Static_assert(sizeof(TbStat_t) == 26, "TbStat size");
 _Static_assert(sizeof(TbContainer_t) == 32, "TbContainer size");
@@ -257,6 +272,7 @@ void TelemBlocks_OnAccel(const IMU_Data_t *imu, uint32_t t01, const float gyro_m
 void TelemBlocks_OnMag(const IMU_Data_t *imu, uint32_t t01);
 void TelemBlocks_OnBaro(const Baro_Data_t *baro, uint32_t t01);
 void TelemBlocks_OnGps(const GPS_Data_t *gps, uint32_t t01);
+void TelemBlocks_OnGpsCov(const GPS_Data_t *gps, uint32_t t01);
 void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01, const TofQuality_t *q);
 void TelemBlocks_OnInsUpd(uint32_t t01, const InsUpd_t *upd, uint8_t n, const uint16_t *reject_run);
 

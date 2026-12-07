@@ -370,6 +370,7 @@ static void handle_gps(SchedulerContext_t *ctx) {
         TelemBlocks_OnGps(&sys->sensor.gps, t_gps01);
         InsApp_OnGps(&sys->sensor.gps, t_gps01);
     }
+    TelemBlocks_OnGpsCov(&sys->sensor.gps, TelemBlocks_Tick01());
 }
 
 static void handle_tof(SchedulerContext_t *ctx) {

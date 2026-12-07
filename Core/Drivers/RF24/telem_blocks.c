@@ -6,6 +6,7 @@
 #include "6_Runtime/task_table.h"
 #include "1_Estimation/ins_ekf/ins_app.h"
 #include "Lib/quat.h"
+#include <math.h>
 #include <string.h>
 
 /* ============================================================
@@ -43,8 +44,10 @@ static TbMag_t g_mag;
 static TbBaro_t g_baro;
 static TbGpsPos_t g_gps_pos;
 static TbGpsVel_t g_gps_vel;
+static TbGpsCov_t g_gps_cov;
 static TbTof_t g_tof;
 static uint32_t g_last_gps_count = 0xFFFFFFFFU;
+static uint32_t g_last_cov_count = 0U;
 
 static uint16_t g_imu_dropped = 0U;
 static uint16_t g_sample_overwritten = 0U;
@@ -356,6 +359,57 @@ void TelemBlocks_OnGps(const GPS_Data_t *g, uint32_t t01_now)
     }
 }
 
+static uint16_t tb_cov_sig(float var)
+{
+    if (!(var >= 0.0f))
+        return TB_GPS_SIG_INVALID;
+    const float s = sqrtf(var) * 1000.0f + 0.5f;
+    return (s >= 65534.0f) ? 65534U : (uint16_t)s;
+}
+
+static int8_t tb_cov_rho(float cov, float var_i, float var_j)
+{
+    const float den = var_i * var_j;
+    if (!(den > 0.0f) || !(cov == cov))
+        return 0;
+    float r = cov / sqrtf(den);
+    r = (r > 1.0f) ? 1.0f : ((r < -1.0f) ? -1.0f : r);
+    return (int8_t)lroundf(r * TB_GPS_RHO_SCALE);
+}
+
+static void tb_cov_pack(const float c[6], uint8_t valid, uint16_t sig[3], int8_t rho[3])
+{
+    sig[0] = valid ? tb_cov_sig(c[0]) : TB_GPS_SIG_INVALID;
+    sig[1] = valid ? tb_cov_sig(c[3]) : TB_GPS_SIG_INVALID;
+    sig[2] = valid ? tb_cov_sig(c[5]) : TB_GPS_SIG_INVALID;
+    rho[0] = valid ? tb_cov_rho(c[1], c[0], c[3]) : 0;
+    rho[1] = valid ? tb_cov_rho(c[2], c[0], c[5]) : 0;
+    rho[2] = valid ? tb_cov_rho(c[4], c[3], c[5]) : 0;
+}
+
+void TelemBlocks_OnGpsCov(const GPS_Data_t *g, uint32_t t01)
+{
+    if ((g_profile != TB_PROFILE_BLOCKS) || (g->cov_update_count == g_last_cov_count))
+        return;
+    g_last_cov_count = g->cov_update_count;
+    if (tb_take(tb_find(TB_GRP_GPS_COV)) == 0U)
+        return;
+
+    uint16_t sig[3];
+    int8_t rho[3];
+    g_gps_cov.t01 = (uint16_t)t01;
+    g_gps_cov.itow_ms = g->cov_itow_ms;
+    tb_cov_pack(g->pos_cov, g->pos_cov_valid, sig, rho);
+    memcpy(g_gps_cov.pos_sig_mm, sig, sizeof(sig));
+    memcpy(g_gps_cov.pos_rho, rho, sizeof(rho));
+    tb_cov_pack(g->vel_cov, g->vel_cov_valid, sig, rho);
+    memcpy(g_gps_cov.vel_sig_mm_s, sig, sizeof(sig));
+    memcpy(g_gps_cov.vel_rho, rho, sizeof(rho));
+    g_gps_cov.valid = (uint8_t)((g->pos_cov_valid ? TELEM_GPSD_POS_COV_VALID : 0U) |
+                                (g->vel_cov_valid ? TELEM_GPSD_VEL_COV_VALID : 0U));
+    tb_mark(TB_GRP_GPS_COV);
+}
+
 void TelemBlocks_OnTof(int16_t distance_mm, uint16_t sample_seq, uint32_t t01, const TofQuality_t *q)
 {
     if ((g_profile != TB_PROFILE_BLOCKS) || (tb_take(tb_find(TB_GRP_TOF)) == 0U))
@@ -429,6 +483,7 @@ static const void *tb_sensor_src(uint8_t id)
     case TB_GRP_BARO:    return &g_baro;
     case TB_GRP_GPS_POS: return &g_gps_pos;
     case TB_GRP_GPS_VEL: return &g_gps_vel;
+    case TB_GRP_GPS_COV: return &g_gps_cov;
     case TB_GRP_TOF:     return &g_tof;
     default:             return NULL;
     }
